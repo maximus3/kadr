@@ -1,0 +1,47 @@
+name: Signed GitHub release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate release tag and notes
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -s "for_release/$GITHUB_REF_NAME/CHANGELOG.md"
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
+      - name: Sign release APK and verify certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" || exit 1
+          umask 077
+          export KADR_SIGNING_DIR="$(mktemp -d)"
+          trap 'rm -f "$KADR_SIGNING_DIR/frame.p12" "$KADR_SIGNING_DIR/password"; rmdir "$KADR_SIGNING_DIR"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KADR_SIGNING_DIR/frame.p12"
+          printf '%s\n' "$KEYSTORE_PASSWORD" > "$KADR_SIGNING_DIR/password"
+          unset KEYSTORE_BASE64 KEYSTORE_PASSWORD
+          ./sign-local.sh "$VERSION"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Кадр $VERSION" \
+            --notes-file "for_release/$GITHUB_REF_NAME/CHANGELOG.md" \
+            "dist/Kadr-$VERSION.apk" "dist/Kadr-$VERSION.apk.sha256"

@@ -1,0 +1,50 @@
+name: Publish to RuStore
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Версия GitHub Release без v
+        required: true
+        type: string
+      mode:
+        description: Проверка, загрузка черновика или загрузка с отправкой на модерацию
+        type: choice
+        required: true
+        default: check
+        options: [check, draft, review]
+permissions:
+  contents: read
+concurrency:
+  group: rustore-kadr
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: rustore
+    env:
+      VERSION: ${{ inputs.version }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Download signed APK and verify release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p dist
+          gh release download "v$VERSION" --pattern "Kadr-$VERSION.apk" --dir dist
+          node scripts/rustore.mjs "$VERSION" check
+      - name: Upload to RuStore
+        if: inputs.mode == 'draft' || inputs.mode == 'review'
+        env:
+          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
+        run: node scripts/rustore.mjs "$VERSION" "$MODE"

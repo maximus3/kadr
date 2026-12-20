@@ -1,0 +1,112 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package dev.frame.app
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.media3.common.*
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+@Composable
+fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
+    val activity = LocalContext.current as Activity
+    val app = activity.application as Frame
+    var error by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(true) }
+    var started by remember { mutableStateOf(false) }
+    val player = remember(video) {
+        ExoPlayer.Builder(activity).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build().apply {
+            setAudioAttributes(AudioAttributes.DEFAULT, true)
+            setHandleAudioBecomingNoisy(true)
+            addListener(object : Player.Listener {
+                override fun onPlayerError(e: PlaybackException) { error = true }
+                override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) started = true }
+            })
+            try {
+                setMediaSource(app.source(video, saved), video.position)
+                prepare()
+                playWhenReady = true
+            } catch (_: IllegalStateException) {
+                error = true
+            }
+        }
+    }
+    fun save() {
+        if (!started || player.duration < 1) return
+        app.record(video.copy(position = resumeAt(player.currentPosition, player.duration), duration = player.duration))
+    }
+    LaunchedEffect(player) { while (true) { delay(5000); save() } }
+    LifecycleResumeEffect(player) {
+        onPauseOrDispose { if (player.playbackState != Player.STATE_IDLE) { save(); player.pause() } }
+    }
+    DisposableEffect(player) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val old = activity.requestedOrientation
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            save()
+            player.release()
+            activity.requestedOrientation = old
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    BackHandler(onBack = exit)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(factory = { context ->
+            PlayerView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(-1, -1)
+                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                setShowNextButton(false)
+                setShowPreviousButton(false)
+                setShowSubtitleButton(true)
+                setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visible = it == 0 })
+                setFullscreenButtonClickListener { landscape ->
+                    activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+                this.player = player
+                keepScreenOn = true
+            }
+        }, modifier = Modifier.fillMaxSize())
+        if (visible || error) Row(Modifier.fillMaxWidth().background(Color.Black.copy(.52f)).safeDrawingPadding(),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(exit) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
+            Text(video.title, Modifier.padding(end = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (error) AlertDialog(onDismissRequest = exit, title = { Text("Видео не открылось") },
+            text = { Text(when {
+                saved != null -> "Скачанные данные неполные или формат не поддерживается. Попробуйте загрузить видео заново."
+                video.local -> "Проверьте доступ к файлу и его формат."
+                else -> "Проверьте сеть. Возможно, срок ссылки истёк или сайт разрешает просмотр только на своей странице."
+            }) }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }) { Text("Повторить") } },
+            dismissButton = { TextButton(exit) { Text("Закрыть") } })
+    }
+}
