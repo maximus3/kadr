@@ -38,7 +38,7 @@ fun Heading(text: String) {
 
 @Composable
 fun ActionTile(label: String, icon: ImageVector, modifier: Modifier, click: () -> Unit) {
-    Row(modifier.clip(Shape).background(Panel).clickable(onClick = click).padding(17.dp),
+    Row(modifier.clip(Shape).background(Panel).remoteFocus(Shape).clickable(onClick = click).padding(17.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, null, tint = Lime)
         Text(label, fontWeight = FontWeight.SemiBold)
@@ -68,6 +68,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
     var login by remember(site) { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
+    val tv = LocalTv.current
     val focus = LocalFocusManager.current
     LaunchedEffect(site, pageUrl, revision, retry) {
         if (site.isBlank()) return@LaunchedEffect
@@ -84,7 +85,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
         catch (e: java.io.IOException) { failed = true }
     }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    LazyVerticalGrid(GridCells.Adaptive(144.dp), Modifier.fillMaxSize(),
+    LazyVerticalGrid(GridCells.Adaptive(if (tv) 168.dp else 144.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (site.isEmpty() || login) {
@@ -97,7 +98,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
                         Text("Ваш каталог\nHDRezka", fontSize = 33.sp, lineHeight = 35.sp,
                             letterSpacing = (-1).sp, fontWeight = FontWeight.ExtraBold)
                         Spacer(Modifier.height(17.dp))
-                        Button({ if (login) open("$site/") else connect() }, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp)) {
+                        Button({ if (login) open("$site/") else connect() }, Modifier.remoteFocus(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 13.dp)) {
                             Text(if (login) "Войти на сайт" else "Подключить сайт", fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(10.dp))
                             Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(19.dp))
@@ -108,13 +109,17 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
         } else {
             item(span = full) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(term, { term = it }, Modifier.weight(1f), singleLine = true,
+                    if (tv) TvSearch(query, "Фильмы и сериалы", Modifier.weight(1f)) {
+                        term = it
+                        query = it
+                        more = ""
+                    } else OutlinedTextField(term, { term = it }, Modifier.weight(1f), singleLine = true,
                         shape = CircleShape, placeholder = { Text("Фильмы и сериалы") },
-                        leadingIcon = { IconButton({ more = ""; query = term.trim(); focus.clearFocus() }) { Icon(Icons.Rounded.Search, "Найти") } },
-                        trailingIcon = { if (term.isNotEmpty()) IconButton({ term = ""; query = ""; more = "" }) { Icon(Icons.Rounded.Close, "Сбросить") } },
+                        leadingIcon = { IconButton({ more = ""; query = term.trim(); focus.clearFocus() }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Search, "Найти") } },
+                        trailingIcon = { if (term.isNotEmpty()) IconButton({ term = ""; query = ""; more = "" }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Close, "Сбросить") } },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { more = ""; query = term.trim(); focus.clearFocus() }))
-                    IconButton({ open("$site/") }) { Icon(Icons.Rounded.AccountCircle, "Сайт и вход", tint = Lime) }
+                    IconButton({ open("$site/") }, Modifier.remoteFocus()) { Icon(Icons.Rounded.AccountCircle, "Сайт и вход", tint = Lime) }
                 }
             }
         }
@@ -124,8 +129,8 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
                     sections.forEachIndexed { index, text ->
                         FilterChip(section == index && query.isBlank(), {
                             section = index
-                            term = ""; query = ""; folder = ""; more = ""; focus.clearFocus()
-                        }, { Text(text) }, shape = CircleShape)
+                            term = ""; query = ""; folder = ""; more = ""; if (!tv) focus.clearFocus()
+                        }, { Text(text) }, modifier = Modifier.remoteFocus(), shape = CircleShape)
                     }
                 }
             }
@@ -133,7 +138,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     folders.forEach { f ->
                         FilterChip(folder == f.url, { folder = f.url; more = "" }, { Text(f.name) },
-                            leadingIcon = { Icon(Icons.Rounded.Folder, null, Modifier.size(16.dp)) })
+                            modifier = Modifier.remoteFocus(), leadingIcon = { Icon(Icons.Rounded.Folder, null, Modifier.size(16.dp)) })
                     }
                 }
             }
@@ -156,7 +161,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
             item(span = full) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Heading(if (query.isBlank()) sections[section] else "Результаты") }
-                    TextButton({ open(pageUrl) }) { Text("На сайте ↗") }
+                    TextButton({ open(pageUrl) }, Modifier.remoteFocus()) { Text("На сайте ↗") }
                 }
             }
             when {
@@ -165,12 +170,12 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
                         Text(if (failed) "Не удалось загрузить каталог. Проверьте сеть и адрес сайта."
                             else if (section == 1 && folders.isNotEmpty()) "Выберите папку закладок выше."
                             else "Карточки не найдены. Проверьте запрос или откройте страницу на сайте.", color = Muted)
-                        OutlinedButton({ retry++ }) { Text("Повторить") }
+                        OutlinedButton({ retry++ }, Modifier.remoteFocus()) { Text("Повторить") }
                     }
                 }
                 films == null -> item(span = full) { LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Color(0xff3d4651)) }
                 else -> items(films.orEmpty(), key = { it.url }) { film ->
-                    Column(Modifier.clip(RoundedCornerShape(15.dp)).clickable { detail(film.url) }) {
+                    Column(Modifier.remoteFocus(RoundedCornerShape(15.dp)).clip(RoundedCornerShape(15.dp)).clickable { detail(film.url) }.padding(if (tv) 7.dp else 0.dp)) {
                         val present = remember(copies, film.title) { copies.matches(film.title).size }
                         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(Panel)) {
                             if (film.cover != null) AsyncImage(film.cover, null, Modifier.fillMaxWidth().aspectRatio(.70f),
@@ -188,8 +193,8 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
             }
             if (next != null || more.isNotBlank()) item(span = full) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    if (more.isNotBlank()) TextButton({ more = "" }) { Text("В начало") }
-                    next?.let { url -> OutlinedButton({ more = url }) { Text("Дальше") } }
+                    if (more.isNotBlank()) TextButton({ more = "" }, Modifier.remoteFocus()) { Text("В начало") }
+                    next?.let { url -> OutlinedButton({ more = url }, Modifier.remoteFocus()) { Text("Дальше") } }
                 }
             }
         } else if (app.history.isEmpty()) {

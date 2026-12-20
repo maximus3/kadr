@@ -33,7 +33,7 @@ private fun time(ms: Long) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
 
 @Composable
 fun Recent(v: Video, play: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).clickable(onClick = play).padding(16.dp),
+    Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).remoteFocus(Shape).clickable(onClick = play).padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).background(Lime, CircleShape), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.PlayArrow, "Смотреть", tint = Ink)
@@ -56,7 +56,7 @@ fun History(app: Frame, play: (Video) -> Unit, pick: () -> Unit) {
         item {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Heading("История")
-                if (app.history.isNotEmpty()) TextButton({ confirm = true }) { Text("Очистить") }
+                if (app.history.isNotEmpty()) TextButton({ confirm = true }, Modifier.remoteFocus()) { Text("Очистить") }
             }
         }
         if (app.history.isEmpty()) item {
@@ -77,7 +77,7 @@ fun Empty(icon: ImageVector, title: String, hint: String, action: String, click:
         Icon(icon, null, Modifier.size(42.dp), tint = Lime)
         Text(title, fontSize = 21.sp, fontWeight = FontWeight.Bold)
         Text(hint, color = Muted)
-        Button(click) { Text(action) }
+        Button(click, Modifier.remoteFocus()) { Text(action) }
     }
 }
 
@@ -107,9 +107,9 @@ fun Library(app: Frame, downloads: List<Download>, files: List<Copy>, scan: Bool
                     else "Подключите старые загрузки HDRezka. Файлы останутся на месте.",
                     fontSize = 14.sp, color = Muted, lineHeight = 19.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(pick) { Text("Выбрать файлы") }
+                    OutlinedButton(pick, Modifier.remoteFocus()) { Text("Выбрать файлы") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(toggleScan) { Text(if (scan) "Отключить" else "Найти все") }
+                    TextButton(toggleScan, Modifier.remoteFocus()) { Text(if (scan) "Отключить" else "Найти все") }
                 }
                 if (android.os.Build.VERSION.SDK_INT >= 29) Text("Новые файлы  ·  Download/Kadr", fontSize = 12.sp, color = Muted)
             }
@@ -118,20 +118,22 @@ fun Library(app: Frame, downloads: List<Download>, files: List<Copy>, scan: Bool
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Только безлимитные сети", Modifier.weight(1f))
-                Switch(app.onlyUnmetered, app::unmetered)
+                Switch(app.onlyUnmetered, app::unmetered, Modifier.remoteFocus())
             }
         }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Все", "В очереди", "Готовые").forEachIndexed { i, label ->
-                    FilterChip(filter == i, { filter = i }, label = { Text(label) }, shape = CircleShape)
+                    FilterChip(filter == i, { filter = i }, label = { Text(label) }, modifier = Modifier.remoteFocus(), shape = CircleShape)
                 }
             }
         }
         if (files.size + downloads.size > 2 || query.isNotEmpty()) item {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+            if (LocalTv.current) Row(verticalAlignment = Alignment.CenterVertically) {
+                TvSearch(query, "Найти загрузку", Modifier.weight(1f)) { query = it }
+            } else OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, placeholder = { Text("Найти загрузку") },
-                trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "Сбросить") } })
+                trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Close, "Сбросить") } })
         }
         if (shown.isEmpty() && local.isEmpty()) item {
             Empty(Icons.Rounded.Downloading, if (search.isNotEmpty()) "Ничего не найдено" else if (filter == 0) "Пока нет загрузок" else "Здесь пока пусто",
@@ -168,7 +170,7 @@ fun Library(app: Frame, downloads: List<Download>, files: List<Copy>, scan: Bool
                 if (!done && percent >= 0) LinearProgressIndicator(progress = { percent / 100 }, modifier = Modifier.fillMaxWidth(), trackColor = Color(0xff3d4651))
                 else if (d.state == Download.STATE_DOWNLOADING) LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Color(0xff3d4651))
                 if (d.state != Download.STATE_REMOVING) Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton({ if (done) play(d.video) else app.toggle(d) }) {
+                    FilledTonalButton({ if (done) play(d.video) else app.toggle(d) }, Modifier.remoteFocus()) {
                         val label = when {
                             done -> "Смотреть"
                             stopped -> "Продолжить"
@@ -180,12 +182,12 @@ fun Library(app: Frame, downloads: List<Download>, files: List<Copy>, scan: Bool
                     Spacer(Modifier.weight(1f))
                     if (done) {
                         val uri = app.published(d.request.id)
-                        if (uri != null) IconButton({ external(uri) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть в другом плеере") }
+                        if (uri != null) IconButton({ external(uri) }, Modifier.remoteFocus()) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть в другом плеере") }
                         else if (!hls) {
-                            IconButton({ export(d) }) { Icon(Icons.Rounded.SaveAlt, "Сохранить копию и открыть в другом плеере") }
+                            IconButton({ export(d) }, Modifier.remoteFocus()) { Icon(Icons.Rounded.SaveAlt, "Сохранить копию и открыть в другом плеере") }
                         }
                     }
-                    IconButton({ removing = d }) { Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = Muted) }
+                    IconButton({ removing = d }, Modifier.remoteFocus()) { Icon(Icons.Rounded.DeleteOutline, "Удалить", tint = Muted) }
                 }
             }
         }
@@ -206,12 +208,12 @@ fun FileRow(file: Copy, play: (Video) -> Unit, external: (android.net.Uri) -> Un
         Text(file.video.title, fontWeight = FontWeight.Bold, maxLines = 4, overflow = TextOverflow.Ellipsis)
         Text("${file.source}  ·  ${sizeText(file.bytes)}", fontSize = 14.sp, color = Muted)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton({ play(file.video) }) { Text("Смотреть") }
+            FilledTonalButton({ play(file.video) }, Modifier.remoteFocus()) { Text("Смотреть") }
             Spacer(Modifier.weight(1f))
             file.uri?.let { uri ->
-                IconButton({ external(uri) }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть в другом плеере") }
+                IconButton({ external(uri) }, Modifier.remoteFocus()) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть в другом плеере") }
                 if (unlink != null && file.source == "Выбранный файл") {
-                    IconButton({ unlink(uri) }) { Icon(Icons.Rounded.LinkOff, "Убрать из списка без удаления файла") }
+                    IconButton({ unlink(uri) }, Modifier.remoteFocus()) { Icon(Icons.Rounded.LinkOff, "Убрать из списка без удаления файла") }
                 }
             }
         }

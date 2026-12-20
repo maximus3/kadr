@@ -4,9 +4,11 @@ package dev.frame.app
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
+    val tv = LocalTv.current
     val activity = LocalContext.current as Activity
     val app = activity.application as Frame
     var error by remember { mutableStateOf(false) }
@@ -81,24 +84,44 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
     BackHandler(onBack = exit)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { context ->
-            PlayerView(context).apply {
+            object : PlayerView(context) {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    // With controls visible Media3 handles directional navigation and media keys.
+                    if (tv && !isControllerFullyVisible && event.action == KeyEvent.ACTION_DOWN) {
+                        when (event.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_LEFT -> player?.seekBack()
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> player?.seekForward()
+                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                                if (player?.playWhenReady == true) player?.pause() else player?.play()
+                                showController()
+                            }
+                            else -> return super.dispatchKeyEvent(event)
+                        }
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }.apply {
                 layoutParams = ViewGroup.LayoutParams(-1, -1)
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 setShowNextButton(false)
                 setShowPreviousButton(false)
                 setShowSubtitleButton(true)
                 setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visible = it == 0 })
-                setFullscreenButtonClickListener { landscape ->
+                if (!tv) setFullscreenButtonClickListener { landscape ->
                     activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                         else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 }
                 this.player = player
                 keepScreenOn = true
+                if (tv) post {
+                    findViewById<android.view.View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
+                }
             }
         }, modifier = Modifier.fillMaxSize())
         if (visible || error) Row(Modifier.fillMaxWidth().background(Color.Black.copy(.52f)).safeDrawingPadding(),
             verticalAlignment = Alignment.CenterVertically) {
-            IconButton(exit) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
+            IconButton(exit, Modifier.focusProperties { canFocus = !tv }.remoteFocus()) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
             Text(video.title, Modifier.padding(end = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (error) AlertDialog(onDismissRequest = exit, title = { Text("Видео не открылось") },
@@ -106,7 +129,7 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
                 saved != null -> "Скачанные данные неполные или формат не поддерживается. Попробуйте загрузить видео заново."
                 video.local -> "Проверьте доступ к файлу и его формат."
                 else -> "Проверьте сеть. Возможно, срок ссылки истёк или сайт разрешает просмотр только на своей странице."
-            }) }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }) { Text("Повторить") } },
-            dismissButton = { TextButton(exit) { Text("Закрыть") } })
+            }) }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }, Modifier.remoteFocus()) { Text("Повторить") } },
+            dismissButton = { TextButton(exit, Modifier.remoteFocus()) { Text("Закрыть") } })
     }
 }

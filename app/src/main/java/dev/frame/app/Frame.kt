@@ -11,6 +11,7 @@ import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import androidx.compose.runtime.*
+import androidx.core.content.edit
 import androidx.media3.common.MediaItem
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.*
@@ -40,6 +41,14 @@ val Download.video get() = Video(request.uri.toString(), request.data.decodeToSt
 
 class Frame : Application() {
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
+    var mode by mutableStateOf<DisplayMode?>(null)
+        private set
+
+    fun chooseMode(value: DisplayMode) {
+        prefs.edit { putString("displayMode", value.name) }
+        mode = value
+    }
+
     var site by mutableStateOf("")
         private set
     var history by mutableStateOf(listOf<Video>())
@@ -95,6 +104,8 @@ class Frame : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val savedMode = prefs.getString("displayMode", null)
+        mode = DisplayMode.entries.find { it.name == savedMode }
         site = prefs.getString("site", "https://rezka.fi").orEmpty()
         onlyUnmetered = prefs.getBoolean("unmetered", false)
         history = runCatching {

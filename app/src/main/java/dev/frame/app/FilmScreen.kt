@@ -1,12 +1,17 @@
 package dev.frame.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
@@ -48,20 +53,25 @@ fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, l
         catch (e: Exception) { error = e.forUser() }
     }
     BackHandler(onBack = close)
+    val tv = LocalTv.current
+    val back = remember { FocusRequester() }
+    LaunchedEffect(tv) { if (tv) back.requestFocus() }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(close) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
+            IconButton(close, Modifier.focusRequester(back).remoteFocus()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад") }
             Text("Кадр", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(app.site.removePrefix("https://"), color = Muted, fontSize = 13.sp)
         }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            val d = details
-            if (d == null) {
+        val d = details
+        val body = Modifier.verticalScroll(rememberScrollState()).padding(18.dp)
+        if (d == null) {
+            Column(body) {
                 val issue = error
                 if (issue != null) Problem(issue, login) { attempt++ }
                 else LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Panel)
-            } else {
+            }
+        } else {
+            val info: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (d.cover != null) AsyncImage(d.cover, null,
                         Modifier.width(110.dp).height(160.dp).clip(RoundedCornerShape(15.dp)).background(Panel),
@@ -72,10 +82,12 @@ fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, l
                         if (d.meta.isNotBlank()) Text(d.meta, color = Muted, fontSize = 14.sp)
                     }
                 }
+            }
+            val actions: @Composable () -> Unit = {
                 val matches = remember(copies, d.title) { copies.matches(d.title) }
                 if (matches.isNotEmpty()) {
                     var expanded by remember { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).clickable { expanded = !expanded }
+                    Row(Modifier.fillMaxWidth().clip(Shape).background(Panel).remoteFocus(Shape).clickable { expanded = !expanded }
                         .padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.OfflinePin, null, tint = Lime)
                         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -87,10 +99,22 @@ fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, l
                     if (expanded) matches.forEach { FileRow(it, play, external) }
                 }
                 Variants(app, d, login, play, queue, known, queueSeries)
+            }
+            val summary: @Composable () -> Unit = {
                 if (d.summary.isNotEmpty()) {
                     Heading("Описание")
                     Text(d.summary, color = Muted, lineHeight = 22.sp)
                 }
+            }
+            val gap = Arrangement.spacedBy(14.dp)
+            if (tv) Row(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+                Column(Modifier.weight(1f).then(body), verticalArrangement = gap) { info(); summary() }
+                Column(Modifier.weight(1.12f).then(body), verticalArrangement = gap) { actions() }
+            } else Column(body, verticalArrangement = gap) {
+                info()
+                actions()
+                summary()
+
             }
         }
     }
@@ -99,7 +123,7 @@ fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, l
 @Composable
 private fun Problem(problem: SiteMessage, login: () -> Unit, retry: () -> Unit) {
     Text(problem.reason, color = Muted)
-    OutlinedButton(if (problem.login) login else retry) { Text(if (problem.login) "Войти" else "Повторить") }
+    OutlinedButton(if (problem.login) login else retry, Modifier.remoteFocus()) { Text(if (problem.login) "Войти" else "Повторить") }
 }
 
 @Composable
@@ -107,7 +131,7 @@ private fun Options(title: String, names: List<String>, index: Int, choose: (Int
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(16.dp)).background(Panel)
-            .clickable(enabled = names.size > 1) { expanded = true }.padding(horizontal = 16.dp, vertical = 9.dp),
+            .remoteFocus(RoundedCornerShape(16.dp)).clickable(enabled = names.size > 1) { expanded = true }.padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(title, fontSize = 12.sp, color = Muted)
@@ -117,7 +141,7 @@ private fun Options(title: String, names: List<String>, index: Int, choose: (Int
         }
         DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 340.dp)) {
             names.forEachIndexed { i, label ->
-                DropdownMenuItem(text = { Text(label, color = if (index == i) Lime else Color.White) },
+                DropdownMenuItem(modifier = Modifier.remoteFocus(Shape), text = { Text(label, color = if (index == i) Lime else Color.White) },
                     onClick = { expanded = false; choose(i) })
             }
         }
@@ -190,22 +214,22 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                 val name = listOfNotNull(d.title, episodeName, source.quality, voice.name).joinToString(" · ")
                 val video = Video(source.url, name)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button({ play(video) }, Modifier.weight(1f).heightIn(min = 52.dp), contentPadding = PaddingValues(8.dp)) {
+                    Button({ play(video) }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.PlayArrow, null)
                         Text("Смотреть", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton({
                         if (episode == null) queue(video)
                         else queueSeries(seasonPlan(d, voice, source.quality, season, choices, setOf(number)))
-                    }, Modifier.weight(1f).heightIn(min = 52.dp), contentPadding = PaddingValues(8.dp)) {
+                    }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.FileDownload, null)
                         Text("Скачать", fontWeight = FontWeight.Bold)
                     }
                 }
                 if (episode != null) {
                     var choosing by remember { mutableStateOf(false) }
-                    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.PlaylistAdd, null)
+                    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).remoteFocus()) {
+                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null)
                         Spacer(Modifier.width(8.dp))
                         Text("Скачать сезон или выбрать серии")
                     }
@@ -230,17 +254,21 @@ private fun SeasonPicker(
     val available = all.filterNot { it.name in known }.map { it.episode.number }.toSet()
     var selected by remember { mutableStateOf(available) }
     val pending = all.filter { it.episode.number in selected && it.name !in known }
+    val tv = LocalTv.current
+    val height = LocalConfiguration.current.screenHeightDp.dp
+    val compact = height < 420.dp
     AlertDialog(
+        modifier = if (tv) Modifier.widthIn(max = 556.dp).fillMaxWidth(.9f).heightIn(max = height - 68.dp) else Modifier,
+        properties = DialogProperties(usePlatformDefaultWidth = !tv),
         onDismissRequest = close,
-        title = { Text("Сезон $season") },
+        title = if (compact) null else { { Text(details.title, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(details.title, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${voice.name}  ·  $quality", color = Lime, maxLines = 2)
+            Column(verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp)) {
+                Text("Сезон $season  ·  ${voice.name}  ·  $quality", color = Lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Выбрано ${pending.size} из ${all.size}", Modifier.weight(1f))
                     val full = pending.size == available.size
-                    TextButton({ selected = if (full) emptySet() else available }, enabled = available.isNotEmpty()) {
+                    TextButton({ selected = if (full) emptySet() else available }, Modifier.remoteFocus(), enabled = available.isNotEmpty()) {
                         Text(if (full) "Снять все" else "Весь сезон")
                     }
                 }
@@ -252,7 +280,7 @@ private fun SeasonPicker(
                         val checked = !added && n in selected
                         Box(Modifier.clip(RoundedCornerShape(14.dp))
                             .background(if (checked) Lime else Ink)
-                            .toggleable(checked, enabled = !added, role = Role.Checkbox) {
+                            .remoteFocus(RoundedCornerShape(14.dp)).toggleable(checked, enabled = !added, role = Role.Checkbox) {
                                 selected = if (it) selected + n else selected - n
                             }.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
                             Text(if (added) "✓ $n" else n, color = if (checked) Ink else if (added) Muted else Color.White,
@@ -261,13 +289,13 @@ private fun SeasonPicker(
                     }
                 }
                 if (available.size != all.size) Text("✓ Уже в загрузках", color = Muted, fontSize = 13.sp)
-                Text("Если качество недоступно, серия останется в очереди с ошибкой. Остальные загрузятся.",
+                if (!tv && !compact) Text("Если качество недоступно, серия останется в очереди с ошибкой. Остальные загрузятся.",
                     color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
             }
         },
         confirmButton = {
-            Button({ confirm(pending) }, enabled = pending.isNotEmpty()) { Text("В очередь · ${pending.size}") }
+            Button({ confirm(pending) }, Modifier.remoteFocus(), enabled = pending.isNotEmpty()) { Text("В очередь · ${pending.size}") }
         },
-        dismissButton = { TextButton(close) { Text("Отмена") } }
+        dismissButton = { TextButton(close, Modifier.remoteFocus()) { Text("Отмена") } }
     )
 }

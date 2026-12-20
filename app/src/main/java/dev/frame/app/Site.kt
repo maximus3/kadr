@@ -146,15 +146,15 @@ fun Site(app: Frame, address: String, copies: List<Copy>, play: (Video) -> Unit,
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(exit) { Icon(Icons.Rounded.Close, "К каталогу") }
+            IconButton(exit, Modifier.remoteFocus()) { Icon(Icons.Rounded.Close, "К каталогу") }
             Text(site.removePrefix("https://"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton({ view.reload() }) { Icon(Icons.Rounded.Refresh, "Обновить") }
-            if (streams.isEmpty()) TextButton({ chooser = true }) { Text("Видео") }
-            else Button({ chooser = true }) { Text("Видео · ${streams.size}") }
+            IconButton({ view.reload() }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Refresh, "Обновить") }
+            if (streams.isEmpty()) TextButton({ chooser = true }, Modifier.remoteFocus()) { Text("Видео") }
+            else Button({ chooser = true }, Modifier.remoteFocus()) { Text("Видео · ${streams.size}") }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Color(0xff3d4651))
         if (error) Text("Страница недоступна. Проверьте сеть и адрес.", Modifier.padding(16.dp))
-        if (matches.isNotEmpty()) Row(Modifier.fillMaxWidth().background(Panel).clickable { showFiles = true }
+        if (matches.isNotEmpty()) Row(Modifier.fillMaxWidth().background(Panel).remoteFocus(Shape).clickable { showFiles = true }
             .padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.OfflinePin, null, tint = Lime)
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -171,7 +171,7 @@ fun Site(app: Frame, address: String, copies: List<Copy>, play: (Video) -> Unit,
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 matches.forEach { file -> FileRow(file, { showFiles = false; play(it) }, external) }
             }
-        }, confirmButton = { TextButton({ showFiles = false }) { Text("Закрыть") } })
+        }, confirmButton = { TextButton({ showFiles = false }, Modifier.remoteFocus()) { Text("Закрыть") } })
     if (chooser) AlertDialog(onDismissRequest = { chooser = false }, title = { Text("Видео на странице") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -179,7 +179,7 @@ fun Site(app: Frame, address: String, copies: List<Copy>, play: (Video) -> Unit,
                 else Text("Выберите источник. На странице могут быть трейлеры или реклама. Перед скачиванием проверьте видео.")
                 streams.forEach { url ->
                     val uri = secure(url)!!
-                    Column(Modifier.fillMaxWidth().clickable {
+                    Column(Modifier.fillMaxWidth().remoteFocus(Shape).clickable {
                         view.evaluateJavascript("document.querySelectorAll('video').forEach(v=>v.pause())", null)
                         chooser = false
                         choose(Video(url, pageTitle.ifBlank { view.title.orEmpty() }))
@@ -190,5 +190,5 @@ fun Site(app: Frame, address: String, copies: List<Copy>, play: (Video) -> Unit,
                     }
                 }
             }
-        }, confirmButton = { TextButton({ chooser = false }) { Text("Закрыть") } })
+        }, confirmButton = { TextButton({ chooser = false }, Modifier.remoteFocus()) { Text("Закрыть") } })
 }

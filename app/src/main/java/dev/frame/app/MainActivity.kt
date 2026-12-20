@@ -4,6 +4,7 @@ package dev.frame.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -60,7 +61,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (savedInstanceState == null) incoming = intent
-        setContent { MaterialTheme(colorScheme = frameColors) { Shell(application as Frame) } }
+        val app = application as Frame
+        setContent {
+            MaterialTheme(colorScheme = frameColors) {
+                val mode = app.mode
+                if (mode == null) Welcome(app::chooseMode)
+                else {
+                    val tv = mode == DisplayMode.TV
+                    LaunchedEffect(tv) {
+                        requestedOrientation = if (tv) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                    CompositionLocalProvider(LocalTv provides tv) { Shell(app) }
+                }
+            }
+        }
     }
 
     @Composable private fun Shell(app: Frame) {
@@ -84,6 +99,12 @@ class MainActivity : ComponentActivity() {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         val scope = rememberCoroutineScope()
         fun notice(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        fun fileDialog(open: () -> Unit) {
+            try { open() }
+            catch (_: android.content.ActivityNotFoundException) {
+                notice("Устройство не поддерживает выбор файлов. Попробуйте «Найти все» в загрузках.")
+            }
+        }
         fun enqueue(video: Video) {
             if (downloads.any { it.request.id == video.id }) {
                 notice("Видео уже в загрузках")
@@ -218,40 +239,45 @@ class MainActivity : ComponentActivity() {
                 }
                 else -> {
                     BackHandler(tab != 0) { tab = 0 }
-                    Column(Modifier.safeDrawingPadding()) {
+                    val content: @Composable () -> Unit = {
+                        pages.SaveableStateProvider(tab) {
+                            when (tab) {
+                                0 -> Home(app, refresh, copies, { mirrorDialog = true }, { website = it }, { film = it },
+                                    { fileDialog { pickFile.launch(arrayOf("video/*")) } }, { draft = Video("", "") }, ::play)
+                                1 -> Library(app, downloads, extras, scan, ::play, ::external,
+                                    add = { draft = Video("", "") },
+                                    pick = { fileDialog { link.launch(arrayOf("video/*")) } },
+                                    toggleScan = {
+                                        if (scan) { app.enableScan(false); refresh++ }
+                                        else scanPermission.launch(readPermissions())
+                                    },
+                                    unlink = { app.unlink(it); refresh++ },
+                                    export = { job ->
+                                        exporting = job
+                                        fileDialog { save.launch(fileName(job.video.title, mediaType(app.resolved(job.request)?.uri.toString()).orEmpty())) }
+                                    })
+                                else -> History(app, ::play) { fileDialog { pickFile.launch(arrayOf("video/*")) } }
+                            }
+                        }
+                    }
+                    if (LocalTv.current) {
+                        Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            TvMenu(tab, { tab = it }, { draft = Video("", "") }, { mirrorDialog = true })
+                            Box(Modifier.weight(1f)) { content() }
+                        }
+                    } else Column(Modifier.safeDrawingPadding()) {
                         Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 12.dp).height(72.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Image(androidx.compose.ui.res.painterResource(R.drawable.mark), null, Modifier.size(34.dp))
                             Text("Кадр", fontSize = 27.sp, fontWeight = FontWeight.Black,
                                 letterSpacing = (-1).sp, modifier = Modifier.padding(start = 9.dp).weight(1f))
-                            IconButton({ draft = Video("", "") }) { Icon(Icons.Rounded.AddLink, "Открыть ссылку") }
-                            IconButton({ mirrorDialog = true }) { Icon(Icons.Rounded.Tune, "Настройки сайта") }
+                            IconButton({ draft = Video("", "") }, Modifier.remoteFocus()) { Icon(Icons.Rounded.AddLink, "Открыть ссылку") }
+                            IconButton({ mirrorDialog = true }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Tune, "Настройки") }
                         }
-                        Box(Modifier.weight(1f)) {
-                            pages.SaveableStateProvider(tab) {
-                                when (tab) {
-                                    0 -> Home(app, refresh, copies, { mirrorDialog = true }, { website = it }, { film = it },
-                                        { pickFile.launch(arrayOf("video/*")) }, { draft = Video("", "") }, ::play)
-                                    1 -> Library(app, downloads, extras, scan, ::play, ::external,
-                                        add = { draft = Video("", "") },
-                                        pick = { link.launch(arrayOf("video/*")) },
-                                        toggleScan = {
-                                            if (scan) { app.enableScan(false); refresh++ }
-                                            else scanPermission.launch(readPermissions())
-                                        },
-                                        unlink = { app.unlink(it); refresh++ },
-                                        export = { job ->
-                                            exporting = job
-                                            save.launch(fileName(job.video.title, mediaType(app.resolved(job.request)?.uri.toString()).orEmpty()))
-                                        })
-                                    else -> History(app, ::play) { pickFile.launch(arrayOf("video/*")) }
-                                }
-                            }
-                        }
+                        Box(Modifier.weight(1f)) { content() }
                         NavigationBar(containerColor = Ink, tonalElevation = 0.dp) {
-                            listOf("Главная" to Icons.Rounded.Home, "Загрузки" to Icons.Rounded.FileDownload,
-                                "История" to Icons.Rounded.History).forEachIndexed { index, (text, icon) ->
-                                NavigationBarItem(tab == index, { tab = index },
+                            tabs.forEachIndexed { index, (text, icon) ->
+                                NavigationBarItem(tab == index, { tab = index }, modifier = Modifier.remoteFocus(Shape),
                                     icon = { Icon(icon, null) }, label = { Text(text) },
                                     colors = NavigationBarItemDefaults.colors(unselectedIconColor = Muted,
                                         unselectedTextColor = Muted, selectedTextColor = Lime))
@@ -289,21 +315,27 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
         }
         return
     }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Сайт HDRezka") },
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Настройки") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                ModeSetting(requireNotNull(app.mode)) { mode ->
+                    app.chooseMode(mode)
+                    dismiss()
+                }
+                HorizontalDivider()
+                Text("Сайт HDRezka", fontWeight = FontWeight.Bold)
                 Text("Введите домен, которым пользуетесь в браузере. Вход проходит на самом сайте. Проверьте адрес перед вводом пароля.")
                 OutlinedTextField(address, { address = it }, singleLine = true,
                     label = { Text("Домен или HTTPS-адрес") }, isError = valid == null && address.isNotBlank())
                 if (address.isNotBlank() && valid == null) Text("Нужен адрес без пути, например https://example.org")
                 if (app.site.isNotEmpty()) {
-                    TextButton({ clear = true }) { Text("Очистить данные входа") }
-                    TextButton({ app.setMirror(""); dismiss() }) { Text("Отключить сайт") }
+                    TextButton({ clear = true }, Modifier.remoteFocus()) { Text("Очистить данные входа") }
+                    TextButton({ app.setMirror(""); dismiss() }, Modifier.remoteFocus()) { Text("Отключить сайт") }
                 }
             }
         }, confirmButton = {
-            Button({ app.setMirror(valid!!); login() }, enabled = valid != null) { Text("Открыть сайт") }
-        }, dismissButton = { TextButton(dismiss) { Text("Закрыть") } })
+            Button({ app.setMirror(valid!!); login() }, Modifier.remoteFocus(), enabled = valid != null) { Text("Открыть сайт") }
+        }, dismissButton = { TextButton(dismiss, Modifier.remoteFocus()) { Text("Закрыть") } })
 }
 
 @Composable
@@ -326,18 +358,18 @@ fun SourceDialog(initial: Video, copies: List<Copy>, dismiss: () -> Unit, play: 
                 if (matches.isNotEmpty()) {
                     Text("Уже на устройстве · ${matches.size}", color = Lime)
                     matches.take(3).forEach { file ->
-                        TextButton({ play(file.video) }) { Text("▶  ${file.video.title}", maxLines = 2) }
+                        TextButton({ play(file.video) }, Modifier.remoteFocus()) { Text("▶  ${file.video.title}", maxLines = 2) }
                     }
                 }
-                Button({ play(video) }, Modifier.fillMaxWidth(), enabled = uri != null) { Text("Смотреть") }
-                OutlinedButton({ queue(video) }, Modifier.fillMaxWidth(), enabled = uri != null) { Text("Скачать") }
+                Button({ play(video) }, Modifier.fillMaxWidth().remoteFocus(), enabled = uri != null) { Text("Смотреть") }
+                OutlinedButton({ queue(video) }, Modifier.fillMaxWidth().remoteFocus(), enabled = uri != null) { Text("Скачать") }
             }
-        }, confirmButton = { TextButton(dismiss) { Text("Закрыть") } })
+        }, confirmButton = { TextButton(dismiss, Modifier.remoteFocus()) { Text("Закрыть") } })
 }
 
 @Composable
 fun Confirm(title: String, description: String, dismiss: () -> Unit, accept: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = { Text(description) },
-        confirmButton = { TextButton(accept) { Text("Удалить", color = Color(0xffff9a97)) } },
-        dismissButton = { TextButton(dismiss) { Text("Отмена") } })
+        confirmButton = { TextButton(accept, Modifier.remoteFocus()) { Text("Удалить", color = Color(0xffff9a97)) } },
+        dismissButton = { TextButton(dismiss, Modifier.remoteFocus()) { Text("Отмена") } })
 }
