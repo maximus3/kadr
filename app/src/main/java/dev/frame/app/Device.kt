@@ -69,7 +69,7 @@ suspend fun Frame.deviceFiles(): List<Copy> = withContext(Dispatchers.IO) {
             }
         } catch (_: SecurityException) { /* Access can change while the picker is open. */ }
     }
-    result.distinctBy { it.video.title to it.bytes }
+    result.distinctBy { it.video.title to it.bytes }.inViewingOrder { it.video }
 }
 
 suspend fun Frame.linkFiles(uris: List<Uri>): Int = withContext(Dispatchers.IO) {

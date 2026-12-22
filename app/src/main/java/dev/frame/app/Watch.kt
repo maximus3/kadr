@@ -8,7 +8,13 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -37,12 +43,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
+fun Watch(video: Video, saved: Download?, copies: List<Copy>, play: (Video) -> Unit, exit: () -> Unit) {
+    val activity = LocalContext.current as Activity
+    DisposableEffect(activity) {
+        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        val old = activity.requestedOrientation
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            activity.requestedOrientation = old
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+    // Replace both the player and its AndroidView, keeping fullscreen and orientation across episodes.
+    key(video) { Playback(video, saved, copies, play, exit) }
+}
+
+@Composable
+private fun Playback(video: Video, saved: Download?, copies: List<Copy>, play: (Video) -> Unit, exit: () -> Unit) {
     val tv = LocalTv.current
     val activity = LocalContext.current as Activity
     val app = activity.application as Frame
     var error by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(true) }
+    var ended by remember { mutableStateOf(false) }
+    var resumed by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
     val player = remember(video) {
         ExoPlayer.Builder(activity).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build().apply {
@@ -50,7 +75,10 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
                 override fun onPlayerError(e: PlaybackException) { error = true }
-                override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_READY) started = true }
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_READY) started = true
+                    ended = state == Player.STATE_ENDED
+                }
             })
             try {
                 setMediaSource(app.source(video, saved), video.position)
@@ -67,18 +95,16 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
     }
     LaunchedEffect(player) { while (true) { delay(5000); save() } }
     LifecycleResumeEffect(player) {
-        onPauseOrDispose { if (player.playbackState != Player.STATE_IDLE) { save(); player.pause() } }
+        resumed = true
+        onPauseOrDispose {
+            resumed = false
+            if (player.playbackState != Player.STATE_IDLE) { save(); player.pause() }
+        }
     }
     DisposableEffect(player) {
-        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        val old = activity.requestedOrientation
-        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        bars.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             save()
             player.release()
-            activity.requestedOrientation = old
-            bars.show(WindowInsetsCompat.Type.systemBars())
         }
     }
     BackHandler(onBack = exit)
@@ -124,6 +150,9 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
             IconButton(exit, Modifier.focusProperties { canFocus = !tv }.remoteFocus()) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
             Text(video.title, Modifier.padding(end = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (ended && started && !error && app.autoplay && (video.series != null || saved != null || video.local)) {
+            NextPrompt(app, video, copies, resumed, play)
+        }
         if (error) AlertDialog(onDismissRequest = exit, title = { Text("Видео не открылось") },
             text = { Text(when {
                 saved != null -> "Скачанные данные неполные или формат не поддерживается. Попробуйте загрузить видео заново."
@@ -132,4 +161,83 @@ fun Watch(video: Video, saved: Download?, exit: () -> Unit) {
             }) }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }, Modifier.remoteFocus()) { Text("Повторить") } },
             dismissButton = { TextButton(exit, Modifier.remoteFocus()) { Text("Закрыть") } })
     }
+}
+
+private const val COUNTDOWN = 10
+
+@Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun NextPrompt(app: Frame, video: Video, copies: List<Copy>, resumed: Boolean, play: (Video) -> Unit) {
+    var target by remember { mutableStateOf<UpNext?>(null) }
+    var seconds by remember { mutableIntStateOf(COUNTDOWN) }
+    var canceled by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val start = remember { FocusRequester() }
+    val latestPlay by rememberUpdatedState(play)
+
+    if (canceled) return
+    LaunchedEffect(Unit) {
+        try {
+            target = app.upNext(video, copies.map { it.video })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failure = "Не удалось получить список серий. Проверьте сеть и вход на сайт."
+        }
+    }
+    val next = target
+    if (failure != null) {
+        AlertDialog(onDismissRequest = { canceled = true }, title = { Text("Автопереход недоступен") },
+            text = { Text(failure.orEmpty()) },
+            confirmButton = { Button({ canceled = true }, Modifier.remoteFocus()) { Text("Закрыть") } })
+        return
+    }
+    if (next == null) return
+
+    // A background app must not launch playback or consume the remaining countdown.
+    LaunchedEffect(resumed, seconds) {
+        if (!resumed) return@LaunchedEffect
+        if (seconds > 0) {
+            delay(1000)
+            if (seconds > 0) seconds--
+        } else try {
+            val following = next.open()
+            ensureActive()
+            if (!canceled) latestPlay(following)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failure = (e as? SiteMessage)?.reason ?: "Не удалось открыть серию. Проверьте сеть и вход на сайт."
+        }
+    }
+    AlertDialog(onDismissRequest = { canceled = true },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (seconds == 0) "Открываем серию…" else "Следующая серия",
+                    Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                if (seconds > 0) Text("$seconds с", Modifier.background(Ink, CircleShape)
+                    .padding(horizontal = 12.dp, vertical = 5.dp), color = Lime, fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(next.title, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (seconds > 0) LinearProgressIndicator(progress = { seconds.toFloat() / COUNTDOWN },
+                    modifier = Modifier.fillMaxWidth(), trackColor = Ink)
+                else LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Ink)
+            }
+        },
+        confirmButton = {
+            Button({ seconds = 0 }, Modifier.focusRequester(start).remoteFocus(), enabled = seconds > 0) {
+                Text("Смотреть сейчас")
+            }
+            val input = LocalInputModeManager.current
+            val tv = LocalTv.current
+            LaunchedEffect(Unit) {
+                if (tv) input.requestInputMode(InputMode.Keyboard)
+                start.requestFocus()
+            }
+        },
+        dismissButton = { TextButton({ canceled = true }, Modifier.remoteFocus()) { Text("Отмена") } })
 }

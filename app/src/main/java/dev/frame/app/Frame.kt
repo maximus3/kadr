@@ -32,9 +32,13 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
-data class Video(val url: String, val title: String, val position: Long = 0, val duration: Long = 0) {
+data class Video(val url: String, val title: String, val position: Long = 0, val duration: Long = 0,
+                 val series: EpisodePlan? = null, val lineup: List<Episode> = emptyList()) {
     val id get() = UUID.nameUUIDFromBytes(url.toByteArray()).toString()
     val local get() = url.startsWith("content://")
+    val historyId get() = series?.descriptor() ?: id
+    fun samePlayback(other: Video) = historyId == other.historyId ||
+        (url == other.url && title == other.title && (series == null || other.series == null))
 }
 
 val Download.video get() = Video(request.uri.toString(), request.data.decodeToString())
@@ -47,6 +51,14 @@ class Frame : Application() {
     fun chooseMode(value: DisplayMode) {
         prefs.edit { putString("displayMode", value.name) }
         mode = value
+    }
+
+    var autoplay by mutableStateOf(true)
+        private set
+
+    fun enableAutoplay(enabled: Boolean) {
+        prefs.edit { putBoolean("autoplay", enabled) }
+        autoplay = enabled
     }
 
     var site by mutableStateOf("")
@@ -106,13 +118,18 @@ class Frame : Application() {
         super.onCreate()
         val savedMode = prefs.getString("displayMode", null)
         mode = DisplayMode.entries.find { it.name == savedMode }
+        autoplay = prefs.getBoolean("autoplay", true)
         site = prefs.getString("site", "https://rezka.fi").orEmpty()
         onlyUnmetered = prefs.getBoolean("unmetered", false)
         history = runCatching {
             val a = JSONArray(prefs.getString("recent", "[]"))
             List(a.length()) { i ->
                 val o = a.getJSONObject(i)
-                Video(o.getString("url"), o.getString("title"), o.getLong("pos"), o.getLong("duration"))
+                val series = o.optJSONObject("series")?.let {
+                    EpisodePlan(it.getString("page"), it.getString("title"), it.getString("voice"),
+                        it.getString("name"), it.getString("quality"), Episode(it.getString("season"), it.getString("episode")))
+                }
+                Video(o.getString("url"), o.getString("title"), o.getLong("pos"), o.getLong("duration"), series)
             }
         }.getOrDefault(emptyList())
     }
@@ -124,11 +141,15 @@ class Frame : Application() {
 
     fun record(video: Video?) {
         val list = if (video == null) emptyList() else
-            (listOf(video) + history.filterNot { it.id == video.id }).take(24)
+            (listOf(video.copy(lineup = emptyList())) + history.filterNot { it.samePlayback(video) }).take(24)
         history = list
         val recent = JSONArray()
         for (v in list) recent.put(JSONObject().put("url", v.url).put("title", v.title)
-            .put("pos", v.position).put("duration", v.duration))
+            .put("pos", v.position).put("duration", v.duration).put("series", v.series?.let {
+                JSONObject().put("page", it.page).put("title", it.title).put("voice", it.voiceId)
+                    .put("name", it.voiceName).put("quality", it.quality)
+                    .put("season", it.episode.season).put("episode", it.episode.number)
+            }))
         prefs.edit().putString("recent", recent.toString()).apply()
     }
 
@@ -204,14 +225,7 @@ class Frame : Application() {
         // In-flight byte counts change more frequently than the persistent index.
         val newest = (manager.currentDownloads + items).distinctBy { it.request.id }
             .sortedByDescending { it.startTimeMs }
-        // Keep each season together, in viewing order, at the position of its newest entry.
-        return newest.groupBy { d ->
-            if (d.request.isEpisode) d.request.uri.toString().substringBeforeLast("&episode=")
-            else d.request.id
-        }.values.flatMap { group ->
-            if (group.size < 2) group
-            else group.sortedBy { it.request.uri.getQueryParameter("episode")?.toIntOrNull() }
-        }
+        return newest.inViewingOrder { it.video }
     }
 
     suspend fun queueEpisodes(plans: List<EpisodePlan>): Int {

@@ -62,7 +62,7 @@ fun History(app: Frame, play: (Video) -> Unit, pick: () -> Unit) {
         if (app.history.isEmpty()) item {
             Empty(Icons.Rounded.History, "Здесь появятся видео", "Кадр запомнит, где вы остановились в его плеере.", "Открыть файл", pick)
         }
-        items(app.history, key = { it.id }) { v -> Recent(v) { play(v) } }
+        items(app.history, key = { it.historyId }) { v -> Recent(v) { play(v) } }
     }
     if (confirm) Confirm("Очистить историю?", "Позиции просмотра будут удалены. Скачанные видео останутся.", { confirm = false }) {
         app.record(null)

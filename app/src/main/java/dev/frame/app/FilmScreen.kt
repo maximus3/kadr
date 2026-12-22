@@ -162,7 +162,8 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
         var number by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(Unit) {
             if (d.serial) try {
-                val list = app.episodeList(d, voice)
+                val list = app.episodeList(d, voice).sortedWith(
+                    compareBy({ it.season.toIntOrNull() }, { it.number.toIntOrNull() }))
                 if (list.isEmpty()) throw SiteMessage("Нет серий с этой озвучкой.")
                 val first = list.find { it.season == season && it.number == number }
                     ?: list.find { it == d.active } ?: list.first()
@@ -212,7 +213,8 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                     sources.indexOf(source)) { quality = sources[it].quality }
                 val episodeName = episode?.code()
                 val name = listOfNotNull(d.title, episodeName, source.quality, voice.name).joinToString(" · ")
-                val video = Video(source.url, name)
+                val series = episode?.let { EpisodePlan(d.url, d.title, voice.id, voice.name, source.quality, it) }
+                val video = Video(source.url, name, series = series, lineup = episodes)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button({ play(video) }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.PlayArrow, null)

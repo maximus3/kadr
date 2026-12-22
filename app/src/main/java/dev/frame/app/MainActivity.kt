@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
         }
         fun play(video: Video) {
             offline = downloads.find { it.request.id == video.id && it.state == Download.STATE_COMPLETED }
-            playing = app.history.find { it.id == video.id } ?: video
+            val previous = app.history.find { it.samePlayback(video) }
+            playing = if (previous == null) video else video.copy(position = previous.position, duration = previous.duration)
             draft = null
         }
         val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -227,7 +228,7 @@ class MainActivity : ComponentActivity() {
 
         Surface(Modifier.fillMaxSize(), color = Ink) {
             when {
-                playing != null -> Watch(playing!!, offline) { playing = null }
+                playing != null -> Watch(playing!!, offline, copies, ::play) { playing = null }
                 website != null -> Site(app, website!!, copies, ::play, ::external,
                     { url -> website = null; pages.removeState("detail"); film = url },
                     { website = null; refresh++ },
@@ -321,6 +322,10 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
                 ModeSetting(requireNotNull(app.mode)) { mode ->
                     app.chooseMode(mode)
                     dismiss()
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Автопереход к следующей серии", Modifier.weight(1f).padding(end = 12.dp))
+                    Switch(app.autoplay, app::enableAutoplay, Modifier.remoteFocus())
                 }
                 HorizontalDivider()
                 Text("Сайт HDRezka", fontWeight = FontWeight.Bold)
