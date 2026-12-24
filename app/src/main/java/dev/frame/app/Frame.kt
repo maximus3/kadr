@@ -26,25 +26,31 @@ import kotlinx.coroutines.*
 import kotlin.coroutines.resumeWithException
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
 data class Video(val url: String, val title: String, val position: Long = 0, val duration: Long = 0,
-                 val series: EpisodePlan? = null, val lineup: List<Episode> = emptyList()) {
-    val id get() = UUID.nameUUIDFromBytes(url.toByteArray()).toString()
+                 val series: EpisodePlan? = null, val lineup: List<Episode> = emptyList(),
+                 val watched: Boolean = false, val downloaded: Boolean = false, val media: SiteMedia? = null) {
+    val id by lazy(LazyThreadSafetyMode.PUBLICATION) { UUID.nameUUIDFromBytes(url.toByteArray()).toString() }
     val local get() = url.startsWith("content://")
-    val historyId get() = series?.descriptor() ?: id
+    val historyId by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        series?.descriptor() ?: if (!downloaded && media != null)
+            "movie:${media.identity}:${media.voice}:${media.quality}" else id
+    }
     fun samePlayback(other: Video) = historyId == other.historyId ||
         (url == other.url && title == other.title && (series == null || other.series == null))
 }
 
-val Download.video get() = Video(request.uri.toString(), request.data.decodeToString())
+val Download.video get() = Video(request.uri.toString(), request.data.decodeToString(), downloaded = true)
 
 class Frame : Application() {
     private val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
+    val store by lazy { PlaybackStore(this) }
+    val sync by lazy { ProgressSync(this) }
+
     var mode by mutableStateOf<DisplayMode?>(null)
         private set
 
@@ -121,36 +127,32 @@ class Frame : Application() {
         autoplay = prefs.getBoolean("autoplay", true)
         site = prefs.getString("site", "https://rezka.fi").orEmpty()
         onlyUnmetered = prefs.getBoolean("unmetered", false)
-        history = runCatching {
-            val a = JSONArray(prefs.getString("recent", "[]"))
-            List(a.length()) { i ->
-                val o = a.getJSONObject(i)
-                val series = o.optJSONObject("series")?.let {
-                    EpisodePlan(it.getString("page"), it.getString("title"), it.getString("voice"),
-                        it.getString("name"), it.getString("quality"), Episode(it.getString("season"), it.getString("episode")))
-                }
-                Video(o.getString("url"), o.getString("title"), o.getLong("pos"), o.getLong("duration"), series)
-            }
-        }.getOrDefault(emptyList())
+        history = store.load(prefs.getString("recent", "[]") ?: "[]")
+        sync.schedule()
     }
 
     fun setMirror(value: String) {
+        if (value != site) sync.clear()
         site = value
         prefs.edit().putString("site", value).apply()
     }
 
-    fun record(video: Video?) {
-        val list = if (video == null) emptyList() else
-            (listOf(video.copy(lineup = emptyList())) + history.filterNot { it.samePlayback(video) }).take(24)
-        history = list
-        val recent = JSONArray()
-        for (v in list) recent.put(JSONObject().put("url", v.url).put("title", v.title)
-            .put("pos", v.position).put("duration", v.duration).put("series", v.series?.let {
-                JSONObject().put("page", it.page).put("title", it.title).put("voice", it.voiceId)
-                    .put("name", it.voiceName).put("quality", it.quality)
-                    .put("season", it.episode.season).put("episode", it.episode.number)
-            }))
-        prefs.edit().putString("recent", recent.toString()).apply()
+    fun record(video: Video?, flush: Boolean = false) {
+        if (video == null) {
+            store.clear()
+            sync.clear()
+            prefs.edit { remove("recent") }
+            history = emptyList()
+            return
+        }
+        if (!flush && history.firstOrNull() == video) return
+        val previous = history.firstOrNull { it.samePlayback(video) }
+        if (history.firstOrNull() != video) {
+            store.save(video, previous)
+            history = listOf(video) + history.filterNot { it === previous }
+        }
+        if (flush || video.watched && previous?.watched != true || video.position / 30000 != (previous?.position ?: 0L) / 30000)
+            sync.enqueue(video)
     }
 
     suspend fun catalog(base: String, url: String): Catalog {
@@ -236,6 +238,7 @@ class Frame : Application() {
             DownloadService.startForeground(this, Transfers::class.java)
             fresh.forEach { plan ->
                 val video = Video(plan.descriptor(), plan.name)
+                store.associate(video.id, plan.siteRef())
                 manager.addDownload(DownloadRequest.Builder(video.id, Uri.parse(video.url))
                     .setData(video.title.toByteArray()).build())
             }
@@ -278,6 +281,7 @@ class Frame : Application() {
                         DownloadRequest.Builder(video.id, Uri.parse(video.url))
                             .setData(video.title.toByteArray()).setCustomCacheKey(PUBLIC_KEY + video.id).build()
                     } else helper.getDownloadRequest(video.id, video.title.toByteArray())
+                    store.associate(video.id, video.media)
                     DownloadService.sendAddDownload(this@Frame, Transfers::class.java, request, true)
                     result(null)
                 } catch (_: Exception) {
@@ -300,7 +304,10 @@ class Frame : Application() {
         }
     }
 
-    fun remove(d: Download) = DownloadService.sendRemoveDownload(this, Transfers::class.java, d.request.id, true)
+    fun remove(d: Download) {
+        DownloadService.sendRemoveDownload(this, Transfers::class.java, d.request.id, true)
+        store.associate(d.request.id, null)
+    }
 
     suspend fun export(d: Download, target: Uri) = withContext(Dispatchers.IO) {
         require(target.scheme == "content" && d.state == Download.STATE_COMPLETED && !d.request.publicFile)

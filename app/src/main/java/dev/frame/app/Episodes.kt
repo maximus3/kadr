@@ -1,57 +1,15 @@
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package dev.frame.app
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import androidx.media3.exoplayer.offline.Download
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-private data class EpisodeKey(
-    val series: String, val season: Int, val number: Int, val voice: String, val quality: String
-)
-
-private val markers = listOf(
-    Regex("""(?:^| )s(\d{1,3}) *e(\d{1,4})(?= |$)"""),
-    Regex("""(?:^| )(\d{1,3}) *[xх] *(\d{1,4})(?= |$)"""),
-    Regex("""(?:^| )(?:сезон|season) *(\d{1,3}) *(?:серия|episode) *(\d{1,4})(?= |$)"""),
-    Regex("""(?:^| )(\d{1,3}) *сезон (\d{1,4}) *серия(?= |$)""")
-)
-private val resolution = Regex("""(?:^| )(\d{3,4}p|[48]k)(?= |$)""")
-
-// Managed episodes carry canonical IDs. Only infer an episode from a file name
-// when both the season and the episode are explicitly marked.
-private fun Video.episodeKey(): EpisodeKey? {
-    if (url.startsWith("kadr:")) {
-        val uri = url.replaceFirst("kadr:", "https:").toHttpUrlOrNull() ?: return null
-        if (uri.host != "episode") return null
-        return EpisodeKey(uri.queryParameter("page") ?: return null,
-            uri.queryParameter("season")?.toIntOrNull() ?: return null,
-            uri.queryParameter("episode")?.toIntOrNull() ?: return null,
-            uri.queryParameter("voice") ?: return null, uri.queryParameter("quality").orEmpty())
-    }
-    val name = titleKey(title)
-    val match = markers.firstNotNullOfOrNull { it.find(name) } ?: return null
-    val series = name.take(match.range.first).trim().ifEmpty { return null }
-    val tail = name.drop(match.range.last + 1).trim()
-    return EpisodeKey(series, match.groupValues[1].toInt(), match.groupValues[2].toInt(),
-        tail.replace(resolution, "").trim(), resolution.find(tail)?.groupValues?.get(1).orEmpty())
-}
-
-// Keep standalone films and series groups in their original (newest first) order.
 fun <T> List<T>.inViewingOrder(video: (T) -> Video): List<T> {
-    val groups = linkedMapOf<String, MutableList<Pair<T, EpisodeKey?>>>()
-    forEachIndexed { index, item ->
-        val key = video(item).episodeKey()
-        val group = if (key == null) "single:$index" else "series:" + key.series
-        groups.getOrPut(group) { mutableListOf() }.add(item to key)
-    }
-    return groups.values.flatMap { group ->
-        group.sortedWith(compareBy({ it.second?.season }, { it.second?.number })).map { it.first }
-    }
-}
-
-fun Video.nextOffline(ready: List<Video>): Video? {
-    val key = episodeKey() ?: return null
-    return ready.firstOrNull {
-        val other = it.episodeKey()
-        other != null && other.series == key.series && other.season == key.season &&
-            other.number == key.number + 1 && other.voice == key.voice && other.quality == key.quality
+    val index = TitleIndex(map(video))
+    return groupBy { index.group(video(it)) }.values.flatMap { group ->
+        group.sortedWith(compareBy({ index.get(video(it)).season }, { index.get(video(it)).number }))
     }
 }
 
@@ -67,24 +25,34 @@ fun Episode.following(available: List<Episode>): Episode? {
 
 data class UpNext(val title: String, val open: suspend () -> Video)
 
-suspend fun Frame.upNext(current: Video, ready: List<Video>): UpNext? {
+suspend fun Frame.resolveStream(video: Video): Video {
+    val ref = video.siteMedia() ?: throw SiteMessage("Откройте карточку заново.")
+    val page = details(ref.page)
+    val voice = page.voices.find { it.id == ref.voice } ?: throw SiteMessage("Озвучка недоступна.")
+    val list = if (ref.episode == null) emptyList() else video.lineup.ifEmpty { episodeList(page, voice) }
+    if (ref.episode != null && ref.episode !in list) throw SiteMessage("Серия больше не доступна в этой озвучке.")
+    val source = sources(page, voice, ref.episode).exactQuality(ref.quality)
+        ?: throw SiteMessage("Нет качества ${ref.quality}. Выберите другое в карточке.")
+    return video.copy(url = source.url, lineup = list,
+        media = ref.copy(post = page.id, next = ref.episode?.following(list)))
+}
+
+suspend fun Frame.upNext(current: Video): UpNext? {
     val plan = current.series
     if (plan == null) {
-        val file = current.nextOffline(ready) ?: return null
+        if (!current.titleInfo().serial) return null
+        // Refresh at the end of playback. The last visible library list can be stale
+        // after a cold start, a background download or a change to the files on disk.
+        val jobs = downloads().filter { it.state == Download.STATE_COMPLETED }
+        val files = deviceFiles()
+        val file = withContext(Dispatchers.Default) {
+            val available = jobs.map { store.enrich(it.video) } + untracked(files, jobs).map { it.video }
+            current.nextOffline(available)
+        } ?: return null
         return UpNext(file.title) { file }
     }
-    // Never persist the page HTML, session fields or a future stream URL.
-    val lineup = current.lineup.ifEmpty {
-        val page = details(plan.page)
-        val voice = page.voices.find { it.id == plan.voiceId } ?: throw SiteMessage("Озвучка недоступна.")
-        episodeList(page, voice)
-    }
-    val next = plan.copy(episode = plan.episode.following(lineup) ?: return null)
-    return UpNext(next.name) {
-        val page = details(next.page)
-        val voice = page.voices.find { it.id == next.voiceId } ?: throw SiteMessage("Озвучка недоступна.")
-        val source = sources(page, voice, next.episode).exactQuality(next.quality)
-            ?: throw SiteMessage("У следующей серии нет качества " + next.quality + ". Выберите другое в карточке.")
-        Video(source.url, next.name, series = next, lineup = lineup)
-    }
+    val ep = current.siteMedia()?.next ?: plan.episode.following(current.lineup) ?: return null
+    val next = plan.copy(episode = ep)
+    val target = Video("", next.name, series = next, lineup = current.lineup, media = next.siteRef())
+    return UpNext(next.name) { resolveStream(target) }
 }

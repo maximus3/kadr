@@ -95,7 +95,7 @@ fun Frame.unlink(uri: Uri) {
 
 fun Frame.copyOf(d: Download): Copy {
     val uri = published(d.request.id)
-    return Copy(d.video, uri, d.bytesDownloaded, if (uri == null) "В Кадре" else "Download/Kadr")
+    return Copy(store.enrich(d.video), uri, d.bytesDownloaded, if (uri == null) "В Кадре" else "Download/Kadr")
 }
 
 fun Frame.untracked(files: List<Copy>, jobs: List<Download>): List<Copy> {

@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun Watch(video: Video, saved: Download?, copies: List<Copy>, play: (Video) -> Unit, exit: () -> Unit) {
+fun Watch(video: Video, saved: Download?, play: (Video) -> Unit, exit: () -> Unit) {
     val activity = LocalContext.current as Activity
     DisposableEffect(activity) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -56,11 +56,11 @@ fun Watch(video: Video, saved: Download?, copies: List<Copy>, play: (Video) -> U
         }
     }
     // Replace both the player and its AndroidView, keeping fullscreen and orientation across episodes.
-    key(video) { Playback(video, saved, copies, play, exit) }
+    key(video) { Playback(video, saved, play, exit) }
 }
 
 @Composable
-private fun Playback(video: Video, saved: Download?, copies: List<Copy>, play: (Video) -> Unit, exit: () -> Unit) {
+private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, exit: () -> Unit) {
     val tv = LocalTv.current
     val activity = LocalContext.current as Activity
     val app = activity.application as Frame
@@ -89,21 +89,33 @@ private fun Playback(video: Video, saved: Download?, copies: List<Copy>, play: (
             }
         }
     }
-    fun save() {
+    fun save(flush: Boolean = false) {
         if (!started || player.duration < 1) return
-        app.record(video.copy(position = resumeAt(player.currentPosition, player.duration), duration = player.duration))
+        if (player.currentPosition < 1000 && !ended && player.duration > 5000) return
+        app.record(video.checkpoint(player.currentPosition, player.duration, ended), flush)
     }
     LaunchedEffect(player) { while (true) { delay(5000); save() } }
     LifecycleResumeEffect(player) {
         resumed = true
         onPauseOrDispose {
             resumed = false
-            if (player.playbackState != Player.STATE_IDLE) { save(); player.pause() }
+            if (player.playbackState != Player.STATE_IDLE) { save(true); player.pause() }
         }
     }
     DisposableEffect(player) {
+        val checkpoint = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) save(true)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) save(true)
+            }
+        }
+        player.addListener(checkpoint)
         onDispose {
-            save()
+            player.removeListener(checkpoint)
+            save(true)
             player.release()
         }
     }
@@ -151,7 +163,7 @@ private fun Playback(video: Video, saved: Download?, copies: List<Copy>, play: (
             Text(video.title, Modifier.padding(end = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (ended && started && !error && app.autoplay && (video.series != null || saved != null || video.local)) {
-            NextPrompt(app, video, copies, resumed, play)
+            NextPrompt(app, video, resumed, play)
         }
         if (error) AlertDialog(onDismissRequest = exit, title = { Text("Видео не открылось") },
             text = { Text(when {
@@ -167,7 +179,7 @@ private const val COUNTDOWN = 10
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-private fun NextPrompt(app: Frame, video: Video, copies: List<Copy>, resumed: Boolean, play: (Video) -> Unit) {
+private fun NextPrompt(app: Frame, video: Video, resumed: Boolean, play: (Video) -> Unit) {
     var target by remember { mutableStateOf<UpNext?>(null) }
     var seconds by remember { mutableIntStateOf(COUNTDOWN) }
     var canceled by remember { mutableStateOf(false) }
@@ -178,11 +190,11 @@ private fun NextPrompt(app: Frame, video: Video, copies: List<Copy>, resumed: Bo
     if (canceled) return
     LaunchedEffect(Unit) {
         try {
-            target = app.upNext(video, copies.map { it.video })
+            target = app.upNext(video)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            failure = "Не удалось получить список серий. Проверьте сеть и вход на сайт."
+            failure = "Не удалось прочитать список серий."
         }
     }
     val next = target

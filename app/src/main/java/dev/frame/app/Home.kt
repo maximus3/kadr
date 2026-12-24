@@ -1,6 +1,7 @@
 package dev.frame.app
 
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -84,6 +85,7 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
         }
         catch (e: java.io.IOException) { failed = true }
     }
+    val resume = remember(app.history, copies) { continueWatching(app.history, copies.map { it.video }) }
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
     LazyVerticalGrid(GridCells.Adaptive(if (tv) 168.dp else 144.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 20.dp),
@@ -144,10 +146,20 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
             }
         }
         if ((section == 0 && query.isBlank() && more.isBlank()) || login || site.isEmpty()) {
-            val video = app.history.firstOrNull { it.position > 0 }
-            if (video != null) {
-                item(span = full) { Heading("Продолжить просмотр") }
-                item(span = full) { Recent(video) { play(video) } }
+            if (resume.isNotEmpty()) {
+                item(span = full) {
+                    Heading(if (resume.size > 1) "Продолжить просмотр · ${resume.size}" else "Продолжить просмотр")
+                }
+                item(span = full) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(resume.size) { i ->
+                            val video = resume[i]
+                            Box(Modifier.fillParentMaxWidth(if (resume.size == 1) 1f else if (tv) .47f else .88f)) {
+                                Recent(video) { play(video) }
+                            }
+                        }
+                    }
+                }
             }
             if (site.isEmpty() || login) item(span = full) { Heading("Смотреть сейчас") }
             item(span = full) {

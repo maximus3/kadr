@@ -214,7 +214,8 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                 val episodeName = episode?.code()
                 val name = listOfNotNull(d.title, episodeName, source.quality, voice.name).joinToString(" · ")
                 val series = episode?.let { EpisodePlan(d.url, d.title, voice.id, voice.name, source.quality, it) }
-                val video = Video(source.url, name, series = series, lineup = episodes)
+                val ref = SiteMedia(d.url, d.id, voice.id, episode, episode?.following(episodes), source.quality)
+                val video = Video(source.url, name, series = series, lineup = episodes, media = ref)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button({ play(video) }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.PlayArrow, null)
@@ -222,7 +223,7 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                     }
                     OutlinedButton({
                         if (episode == null) queue(video)
-                        else queueSeries(seasonPlan(d, voice, source.quality, season, choices, setOf(number)))
+                        else queueSeries(seasonPlan(d, voice, source.quality, season, episodes, setOf(number)))
                     }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.FileDownload, null)
                         Text("Скачать", fontWeight = FontWeight.Bold)
@@ -235,7 +236,7 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                         Spacer(Modifier.width(8.dp))
                         Text("Скачать сезон или выбрать серии")
                     }
-                    if (choosing) SeasonPicker(d, voice, source.quality, season, choices, known,
+                    if (choosing) SeasonPicker(d, voice, source.quality, season, episodes, known,
                         { choosing = false }, { plans -> choosing = false; queueSeries(plans) })
                 }
                 Text(if (android.os.Build.VERSION.SDK_INT >= 29 && mediaType(source.url) in listOf("MP4","MKV","WebM"))

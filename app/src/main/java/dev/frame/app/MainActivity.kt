@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var website by rememberSaveable { mutableStateOf<String?>(null) }
         var film by rememberSaveable { mutableStateOf<String?>(null) }
+        var opening by remember { mutableStateOf<Job?>(null) }
+        var resolving by remember { mutableStateOf(false) }
         var playing by remember { mutableStateOf<Video?>(null) }
         var offline by remember { mutableStateOf<Download?>(null) }
         var mirrorDialog by rememberSaveable { mutableStateOf(false) }
@@ -162,10 +164,35 @@ class MainActivity : ComponentActivity() {
             }
         }
         fun play(video: Video) {
-            offline = downloads.find { it.request.id == video.id && it.state == Download.STATE_COMPLETED }
-            val previous = app.history.find { it.samePlayback(video) }
-            playing = if (previous == null) video else video.copy(position = previous.position, duration = previous.duration)
-            draft = null
+            if (opening?.isActive == true) return
+            opening = scope.launch {
+                try {
+                    resolving = video.url.isEmpty()
+                    val candidate = if (resolving) app.resolveStream(video) else video
+                    var saved = downloads.find { it.request.id == candidate.id && it.state == Download.STATE_COMPLETED }
+                    if (saved == null && (candidate.downloaded || candidate.url.startsWith("kadr:"))) {
+                        downloads = app.downloads()
+                        saved = downloads.find { it.request.id == candidate.id && it.state == Download.STATE_COMPLETED }
+                        if (saved == null) {
+                            notice("Файл больше не доступен в загрузках.")
+                            return@launch
+                        }
+                    }
+                    val item = if (saved != null) app.store.enrich(saved.video) else candidate
+                    val previous = app.history.find { it.samePlayback(item) }
+                    offline = saved
+                    ensureActive()
+                    val position = if (candidate.position > 0) candidate else previous ?: candidate
+                    playing = item.withProgress(position).let {
+                        if (it.watched) it.copy(position = 0, watched = false) else it
+                    }
+                    draft = null
+                } catch (e: java.io.IOException) {
+                    notice((e as? SiteMessage)?.reason ?: "Не удалось открыть видео. Проверьте подключение.")
+                } finally {
+                    resolving = false
+                }
+            }
         }
         val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null && uri.scheme == "content") {
@@ -184,7 +211,10 @@ class MainActivity : ComponentActivity() {
 
         LifecycleResumeEffect(Unit) {
             foreground = true
-            onPauseOrDispose { foreground = false }
+            onPauseOrDispose {
+                opening?.cancel()
+                foreground = false
+            }
         }
         LaunchedEffect(foreground, tab, refresh, website, film) {
             if (foreground) {
@@ -194,7 +224,6 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(foreground, tab, refresh, website, film) {
             if (!foreground) return@LaunchedEffect
-            if (tab == 0) delay(350)
             do {
                 downloads = app.downloads()
                 delay(800)
@@ -211,6 +240,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(incoming) {
             val item = incoming ?: return@LaunchedEffect
             incoming = null
+            opening?.cancel()
             playing = null
             website = null
             film = null
@@ -228,7 +258,7 @@ class MainActivity : ComponentActivity() {
 
         Surface(Modifier.fillMaxSize(), color = Ink) {
             when {
-                playing != null -> Watch(playing!!, offline, copies, ::play) { playing = null }
+                playing != null -> Watch(playing!!, offline, ::play) { playing = null }
                 website != null -> Site(app, website!!, copies, ::play, ::external,
                     { url -> website = null; pages.removeState("detail"); film = url },
                     { website = null; refresh++ },
@@ -288,6 +318,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (resolving) AlertDialog(onDismissRequest = { opening?.cancel() },
+            title = { Text("Открываем видео…") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Panel) },
+            confirmButton = { TextButton({ opening?.cancel() }, Modifier.remoteFocus()) { Text("Отмена") } })
         if (writing) AlertDialog(onDismissRequest = {}, title = { Text("Сохраняем копию") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Panel) }, confirmButton = {})
         if (mirrorDialog) Settings(app, { mirrorDialog = false }) {
@@ -309,6 +343,7 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
     val valid = origin(address)
     if (clear) {
         Confirm("Очистить данные входа?", "Сессии всех сайтов в Кадре будут удалены. Загрузки останутся.", { clear = false }) {
+            app.sync.clear()
             CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
             WebStorage.getInstance().deleteAllData()
             clear = false
@@ -327,6 +362,7 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
                     Text("Автопереход к следующей серии", Modifier.weight(1f).padding(end = 12.dp))
                     Switch(app.autoplay, app::enableAutoplay, Modifier.remoteFocus())
                 }
+                SyncSetting(app)
                 HorizontalDivider()
                 Text("Сайт HDRezka", fontWeight = FontWeight.Bold)
                 Text("Введите домен, которым пользуетесь в браузере. Вход проходит на самом сайте. Проверьте адрес перед вводом пароля.")

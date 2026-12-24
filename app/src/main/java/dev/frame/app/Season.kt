@@ -6,8 +6,10 @@ fun Episode.code() = "S${season.padStart(2, '0')}E${number.padStart(2, '0')}"
 
 data class EpisodePlan(
     val page: String, val title: String, val voiceId: String, val voiceName: String,
-    val quality: String, val episode: Episode
+    val quality: String, val episode: Episode, val post: String = "", val following: Episode? = null
 ) {
+    fun siteRef() = SiteMedia(page, post.ifEmpty { page.postNumber() }, voiceId, episode, following, quality)
+
     val name get() = listOf(title, episode.code(), quality, voiceName).joinToString(" · ")
 
     // Media3 stores this local identifier in its index. Resolve a fresh CDN link
@@ -31,7 +33,7 @@ fun seasonPlan(
     .filter { it.season == season && it.number in selected }
     .distinct()
     .sortedBy { it.number.toIntOrNull() ?: Int.MAX_VALUE }
-    .map { EpisodePlan(details.url, details.title, voice.id, voice.name, quality, it) }
+    .map { EpisodePlan(details.url, details.title, voice.id, voice.name, quality, it, details.id, it.following(available)) }
     .toList()
 
 fun List<Source>.exactQuality(quality: String) = firstOrNull {
