@@ -10,6 +10,9 @@ actual=$(printf '%s\n' "$signers" | awk '/certificate SHA-256 digest:/ {print $N
 [ "$actual" = "$certificate" ] || { echo "Unexpected signing certificate" >&2; exit 1; }
 info=$("$tools/aapt" dump badging "$apk")
 printf '%s\n' "$info" | grep -F "package: name='dev.frame.rezka' " | grep -F "versionName='$version' "
+if [ -n "${3:-}" ]; then
+    printf '%s\n' "$info" | grep -F "package: name='dev.frame.rezka' " | grep -F "versionCode='$3' " >/dev/null
+fi
 if printf '%s\n' "$info" | grep -q '^application-debuggable'; then
     echo "Refusing debuggable APK" >&2
     exit 1

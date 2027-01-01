@@ -54,7 +54,26 @@ jobs:
           java-version: '17'
       - run: ./scripts/android-sdk.sh 'platforms;android-35' 'build-tools;35.0.0'
       - run: ./gradlew --no-daemon :shared:jvmTest :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
-      - name: Sign release APK and verify certificate
+      - name: Check for a locally signed APK
+        id: signing
+        run: |
+          if [[ -f "for_release/$GITHUB_REF_NAME/APK.sha256" ]]; then
+            echo 'local=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download locally signed APK and check its pinned digest
+        if: steps.signing.outputs.local == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          expected=$(cat "for_release/$GITHUB_REF_NAME/APK.sha256")
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p dist
+          file="dist/Kadr-$VERSION.apk"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/Kadr-$VERSION.apk?ref=release-input-$GITHUB_REF_NAME" > "$file"
+          printf '%s  %s\n' "$expected" "$file" | sha256sum --check
+      - name: Sign release APK with environment secrets
+        if: steps.signing.outputs.local != 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -68,6 +87,11 @@ jobs:
           printf '%s\n' "$KEYSTORE_PASSWORD" > "$KADR_SIGNING_DIR/password"
           unset KEYSTORE_BASE64 KEYSTORE_PASSWORD
           ./sign-local.sh "$VERSION"
+      - name: Check APK certificate, application ID, release mode and version
+        run: |
+          ./scripts/verify-apk.sh "dist/Kadr-$VERSION.apk" "$VERSION" "$(./scripts/version build)"
+          cd dist
+          sha256sum "Kadr-$VERSION.apk" > "Kadr-$VERSION.apk.sha256"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-release

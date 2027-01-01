@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+if [[ -z "${JAVA_HOME:-}" && -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]]; then
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+
+version=$(./scripts/version)
+file="Kadr-$version.apk"
+digest="for_release/v$version/APK.sha256"
+ref="refs/heads/release-input-v$version"
+test -s "for_release/v$version/CHANGELOG.md"
+./scripts/verify-apk.sh "dist/$file" "$version" "$(./scripts/version build)"
+hash=$(shasum -a 256 "dist/$file" | awk '{print $1}')
+if [[ -e "$digest" && "$(cat "$digest")" != "$hash" ]]; then
+    echo "The pinned APK digest differs. Check the release build before replacing it." >&2
+    exit 1
+fi
+
+# Construct a one-file tree, independent of the working directory and index.
+blob=$(git hash-object -w --no-filters "dist/$file")
+tree=$(printf '100644 blob %s\t%s\n' "$blob" "$file" | git mktree)
+commit=$(git commit-tree "$tree" -m "Stage signed Kadr $version APK for release verification")
+git push --force-with-lease="$ref:" origin "$commit:$ref"
+printf '%s\n' "$hash" > "$digest"
+echo "Pin $digest in the release commit before pushing tag v$version."
+echo "After checking the release, remove the staging ref with:"
+echo "git push --force-with-lease=$ref:$commit origin :$ref"
