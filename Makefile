@@ -6,7 +6,7 @@ endif
 VERSION := $(shell awk -F"'" '/^[[:space:]]*versionName /{print $$2}' app/build.gradle)
 .PHONY: check build-debug build-release rustore-check
 check:
-	./gradlew testDebugUnitTest lintDebug
+	./gradlew :shared:jvmTest :app:testDebugUnitTest :app:lintDebug
 	node --test scripts/rustore.test.mjs
 
 build-debug:

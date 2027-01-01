@@ -1,3 +1,4 @@
+import KadrCore
 import Foundation
 
 enum SearchInput: Equatable {
@@ -9,23 +10,15 @@ enum SearchInput: Equatable {
 
     init(_ raw: String, site: String) {
         let text = raw.clean
-        if Invite(text) != nil {
-            self = .room(text)
-        } else if let url = secure(text), !text.contains(where: \.isWhitespace) {
-            if url.origin == site && url.pathExtension.lowercased() == "html" {
-                self = .film(url)
-            } else if url.videoFile || url.isPlaylist {
-                self = .video(url)
-            } else {
-                self = .hint("Это ссылка. Для поиска введите название фильма или сериала.")
-            }
-        } else if text.range(of: #"(?i)(?:https?://)?(?:\d{1,3}\.){3}\d{1,3}:\d+|/#?[0-9a-f]{8}-[0-9a-f]{4}-"#, options:.regularExpression) != nil {
+        let kind = SearchKt.classifyInput(raw:text,site:site)
+        if kind == .room { self = .room(text) }
+        else if kind == .title { self = .title(text) }
+        else if kind == .media, let url = secure(text) { self = .video(url) }
+        else if kind == .page, let url = secure(text), url.origin == site { self = .film(url) }
+        else if kind == .incompleteRoom {
             self = .hint("Похоже на приглашение. Скопируйте полную ссылку комнаты вместе с http:// и кодом после #.")
-        } else if text.contains("://") || text.lowercased().hasPrefix("www.") ||
-                    text.range(of: #"(?i)^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?$"#,options:.regularExpression) != nil {
-            self = .hint("Это ссылка. Для поиска введите название фильма или сериала.")
         } else {
-            self = .title(text)
+            self = .hint("Это ссылка. Для поиска введите название фильма или сериала.")
         }
     }
 

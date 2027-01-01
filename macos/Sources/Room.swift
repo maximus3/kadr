@@ -1,3 +1,4 @@
+import KadrCore
 import Foundation
 import Network
 import CoreMedia
@@ -47,18 +48,8 @@ struct Playback {
 
 // Only single byte ranges are needed by HTML video. End is exclusive.
 func byteRange(_ header: String?, size: Int64) -> Range<Int64>? {
-    guard let header else { return 0..<size }
-    guard header.hasPrefix("bytes="), size > 0 else { return nil }
-    let parts = header.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
-    guard parts.count == 2, parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
-    if parts[0].isEmpty {
-        guard let n = Int64(parts[1]), n > 0 else { return nil }
-        return max(0, size - n)..<size
-    }
-    guard let start = Int64(parts[0]), start < size else { return nil }
-    if parts[1].isEmpty { return start..<size }
-    guard let end = Int64(parts[1]), end >= start else { return nil }
-    return start..<(min(end, size - 1) + 1)
+    guard let slice = RoomProtocol.shared.slice(header:header,size:size) else { return nil }
+    return slice.start..<slice.endExclusive
 }
 
 // All mutable state and connection callbacks live on one serial queue.

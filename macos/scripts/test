@@ -2,8 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
+target=macosArm64
+if [[ "$(uname -m)" == x86_64 ]]; then target=macosX64; fi
+scripts/core ":shared:linkDebugFrameworkMacos${target#macos}"
 compile() {
-    swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" "$@"
+    swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -F "../shared/build/bin/$target/debugFramework" -framework KadrCore -lc++ "$@"
 }
 compile Sources/{Media,Catalog,Sync,Room,SearchInput}.swift Tests/CatalogTest.swift -o .build/catalogtest
 .build/catalogtest

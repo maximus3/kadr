@@ -5,7 +5,7 @@ import Foundation
         precondition(byteRange("bytes=-12", size: 10) == 0..<10)
         precondition(byteRange("bytes=2-10", size: 10) == 2..<10)
         precondition(byteRange("bytes=2-1", size: 10) == nil)
-        let server = RoomServer(html: try Data(contentsOf: URL(fileURLWithPath: "Resources/Guest.html")))
+        let server = RoomServer(html: try Data(contentsOf: URL(fileURLWithPath: "../shared/web/Guest.html")))
         let link: String = try await withCheckedThrowingContinuation { continuation in
             server.start(ip: "127.0.0.1", status: { continuation.resume(with: $0) }, count: { _ in })
         }

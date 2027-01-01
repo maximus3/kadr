@@ -1,16 +1,10 @@
 import Foundation
+import KadrCore
 
 extension String {
     var clean: String { trimmingCharacters(in:.whitespacesAndNewlines) }
     var filled: String? { clean.isEmpty ? nil : clean }
-    func match(_ regex: String) -> [String] {
-        let text = self as NSString
-        guard let found = try? NSRegularExpression(pattern:regex).firstMatch(in:self,range:NSRange(location:0,length:text.length)) else { return [] }
-        return (0..<found.numberOfRanges).map { found.range(at:$0).location == NSNotFound ? "" : text.substring(with:found.range(at:$0)) }
-    }
-    var normalized: String {
-        lowercased().replacingOccurrences(of:"ё",with:"е").replacingOccurrences(of:#"[^\p{L}\d]+"#,with:" ",options:.regularExpression).clean
-    }
+    var normalized: String { ListingKt.titleKey(value:self) }
 }
 
 func secure(_ text: String, base: URL? = nil) -> URL? {
@@ -31,11 +25,15 @@ struct Episode: Hashable,Codable,Comparable {
     var label: String { "Сезон \(season) · Серия \(number)" }
     static func < (a:Self,b:Self) -> Bool { (a.season,a.number) < (b.season,b.number) }
     func following(_ all: [Episode]) -> Episode? {
-        guard all.contains(self), number < Int.max, season < Int.max else { return nil }
-        let next = Episode(season:season,number:number+1)
-        if all.contains(next) { return next }
-        if all.contains(where:{$0.season==season && $0.number>number}) { return nil }
-        return all.first { $0.season == season+1 && $0.number==1 }
+        core.following(available:all.map(\.core)).flatMap(Episode.init)
+    }
+}
+
+extension Episode {
+    var core: KadrCore.Episode { KadrCore.Episode(season:String(season),number:String(number)) }
+    init?(_ item: KadrCore.Episode) {
+        guard let s = Int(item.season),let n = Int(item.number) else { return nil }
+        self.init(season:s,number:n)
     }
 }
 
@@ -64,10 +62,10 @@ struct Movie: Codable, Identifiable {
     }
     static func file(_ url: URL) -> Movie {
         let raw = url.deletingPathExtension().lastPathComponent
-        let parts = raw.match(#"(?i)^(.*?)[\s._-]*(?:s(\d{1,3})[ ._-]*e(\d{1,4})|(\d{1,3})[xх](\d{1,4})|(\d{1,3})\s*сезон[\s._-]+(\d{1,4})\s*серия|сезон\s*(\d{1,3})[\s._-]+серия\s*(\d{1,4}))(?!\d)(.*)$"#)
-        let nums = parts.dropFirst(2).dropLast().compactMap { Int($0) }
-        guard nums.count == 2, let title = parts[1].filled else { return Movie(title:raw,url:url) }
-        return Movie(title:title,url:url,dub:parts.last!.normalized,episode:Episode(season:nums[0],number:nums[1]))
+        let info = PlaybackKt.titleInfo(title:raw,ref:nil,seriesName:nil)
+        guard let season = info.season, let number = info.number else { return Movie(title:raw,url:url) }
+        return Movie(title:info.name,url:url,dub:info.voice,quality:info.quality,
+                     episode:Episode(season:season.intValue,number:number.intValue))
     }
 }
 
@@ -75,7 +73,7 @@ struct Record: Codable, Identifiable {
     var movie: Movie
     var position: Double
     var length: Double
-    var done: Bool { length>0 && length-position <= min(60,0.2*length) }
+    var done: Bool { PlaybackKt.nearEnd(position:Int64(position*1000),duration:Int64(length*1000)) }
     var id: String { movie.id }
 }
 

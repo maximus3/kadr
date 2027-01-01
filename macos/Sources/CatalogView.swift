@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import KadrCore
 
 struct Poster:View {
     let url:URL?
@@ -93,7 +94,8 @@ struct CatalogView:View {
         if address==nil || address != catalog?.next { items=[];catalog=nil }
         message="";busy=true
         do {
-            let result = try Catalog(await model.site.request(url),url)
+            let html = try await model.site.request(url)
+            let result = try await Task.detached(priority:.userInitiated) { try Catalog(html,url) }.value
             try Task.checkCancellation()
             catalog=result
             for card in result.cards where !items.contains(where:{$0.url==card.url}) { items.append(card) }
@@ -199,7 +201,15 @@ struct DetailsView:View {
                 }
                 HStack{
                     Button("Отмена"){pick=false}
-                    Primary("В очередь · \(selection.count)","arrow.down"){ model.transfers.add(selection.sorted().compactMap{item($0)});pick=false;model.film=nil;model.page = .library }
+                    Primary("В очередь · \(selection.count)","arrow.down"){
+                        guard let ep else { return }
+                        let batch = SeriesKt.selectedEpisodes(available:list.map(\.core),season:String(ep.season),
+                                                               selected:Set(selection.map { String($0.number) }))
+                        model.transfers.add(batch.compactMap(Episode.init).compactMap { item($0) })
+                        pick=false
+                        model.film=nil
+                        model.page = .library
+                    }.disabled(selection.isEmpty)
                 }
             }.padding(24).frame(width:490,height:330)
         }

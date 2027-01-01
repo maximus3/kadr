@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun Watch(video: Video, saved: Download?, play: (Video) -> Unit, exit: () -> Unit) {
+internal fun Watch(video: Video, saved: Download?, play: (Video) -> Unit, host: RoomHost?, room: () -> Unit, exit: () -> Unit) {
     val activity = LocalContext.current as Activity
     DisposableEffect(activity) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -56,11 +56,11 @@ fun Watch(video: Video, saved: Download?, play: (Video) -> Unit, exit: () -> Uni
         }
     }
     // Replace both the player and its AndroidView, keeping fullscreen and orientation across episodes.
-    key(video) { Playback(video, saved, play, exit) }
+    key(video) { Playback(video, saved, play, host, room, exit) }
 }
 
 @Composable
-private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, exit: () -> Unit) {
+private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host: RoomHost?, room: () -> Unit, exit: () -> Unit) {
     val tv = LocalTv.current
     val activity = LocalContext.current as Activity
     val app = activity.application as Frame
@@ -119,6 +119,7 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, exit
             player.release()
         }
     }
+    if (host != null) BindRoom(host,player,app,video,saved,resumed)
     BackHandler(onBack = exit)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { context ->
@@ -160,7 +161,8 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, exit
         if (visible || error) Row(Modifier.fillMaxWidth().background(Color.Black.copy(.52f)).safeDrawingPadding(),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(exit, Modifier.focusProperties { canFocus = !tv }.remoteFocus()) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
-            Text(video.title, Modifier.padding(end = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(video.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(room,Modifier.remoteFocus()) { Text(if (host == null) "Вместе" else "Моя комната") }
         }
         if (ended && started && !error && app.autoplay && (video.series != null || saved != null || video.local)) {
             NextPrompt(app, video, resumed, play)

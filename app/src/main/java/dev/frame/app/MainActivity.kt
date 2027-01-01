@@ -87,6 +87,13 @@ class MainActivity : ComponentActivity() {
         var playing by remember { mutableStateOf<Video?>(null) }
         var offline by remember { mutableStateOf<Download?>(null) }
         var mirrorDialog by rememberSaveable { mutableStateOf(false) }
+        var host by remember { mutableStateOf<RoomHost?>(null) }
+        var guest by remember { mutableStateOf<String?>(null) }
+        var roomDialog by remember { mutableStateOf<String?>(null) }
+        DisposableEffect(host) {
+            val current = host
+            onDispose { current?.close() }
+        }
         var draft by remember { mutableStateOf<Video?>(null) }
         var refresh by remember { mutableIntStateOf(0) }
         var downloads by remember { mutableStateOf<List<Download>>(emptyList()) }
@@ -240,6 +247,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(incoming) {
             val item = incoming ?: return@LaunchedEffect
             incoming = null
+            guest = null
+            roomDialog = null
             opening?.cancel()
             playing = null
             website = null
@@ -250,7 +259,8 @@ class MainActivity : ComponentActivity() {
                 "dev.frame.DOWNLOADS" -> tab = 1
                 Intent.ACTION_SEND -> {
                     val url = item.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
-                    if (belongs(url, app.site) && mediaType(url) == null) film = url
+                    if (isInvite(url)) roomDialog = url
+                    else if (belongs(url, app.site) && mediaType(url) == null) film = url
                     else draft = Video(url.take(8192), "")
                 }
             }
@@ -258,7 +268,8 @@ class MainActivity : ComponentActivity() {
 
         Surface(Modifier.fillMaxSize(), color = Ink) {
             when {
-                playing != null -> Watch(playing!!, offline, ::play) { playing = null }
+                guest != null -> GuestPlayer(guest!!) { guest = null }
+                playing != null -> Watch(playing!!, offline, ::play, host, { roomDialog = "" }) { playing = null }
                 website != null -> Site(app, website!!, copies, ::play, ::external,
                     { url -> website = null; pages.removeState("detail"); film = url },
                     { website = null; refresh++ },
@@ -274,7 +285,7 @@ class MainActivity : ComponentActivity() {
                         pages.SaveableStateProvider(tab) {
                             when (tab) {
                                 0 -> Home(app, refresh, copies, { mirrorDialog = true }, { website = it }, { film = it },
-                                    { fileDialog { pickFile.launch(arrayOf("video/*")) } }, { draft = Video("", "") }, ::play)
+                                    { fileDialog { pickFile.launch(arrayOf("video/*")) } }, { draft = Video("", "") }, { roomDialog = it }, host != null, ::play)
                                 1 -> Library(app, downloads, extras, scan, ::play, ::external,
                                     add = { draft = Video("", "") },
                                     pick = { fileDialog { link.launch(arrayOf("video/*")) } },
@@ -328,8 +339,15 @@ class MainActivity : ComponentActivity() {
             mirrorDialog = false
             website = app.site + "/"
         }
+        roomDialog?.let { initial ->
+            RoomDialog(host, initial, { host = it }, { invitation ->
+                playing = null
+                guest = invitation
+                roomDialog = null
+            }) { roomDialog = null }
+        }
         draft?.let { initial ->
-            SourceDialog(initial, copies, { draft = null }, ::play) { video ->
+            SourceDialog(initial, copies, { draft = null }, { draft = null; roomDialog = it }, ::play) { video ->
                 enqueue(video)
             }
         }
@@ -380,7 +398,7 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
 }
 
 @Composable
-fun SourceDialog(initial: Video, copies: List<Copy>, dismiss: () -> Unit, play: (Video) -> Unit, queue: (Video) -> Unit) {
+fun SourceDialog(initial: Video, copies: List<Copy>, dismiss: () -> Unit, room: (String) -> Unit, play: (Video) -> Unit, queue: (Video) -> Unit) {
     var link by remember { mutableStateOf(initial.url) }
     var title by remember { mutableStateOf(initial.title) }
     val uri = secure(link)
@@ -391,7 +409,11 @@ fun SourceDialog(initial: Video, copies: List<Copy>, dismiss: () -> Unit, play: 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Прямая HTTPS-ссылка на видео или плейлист HLS. Сохраняйте только то, что разрешено скачивать.")
                 OutlinedTextField(link, { link = it }, label = { Text("Ссылка на видео") },
-                    maxLines = 3, isError = link.isNotBlank() && uri == null)
+                    maxLines = 3, isError = link.isNotBlank() && uri == null && !isInvite(link))
+                if (isInvite(link)) {
+                    Button({ room(link.trim()) }, Modifier.fillMaxWidth().remoteFocus()) { Text("Перейти в комнату") }
+                    return@Column
+                }
                 OutlinedTextField(title, { title = it }, label = { Text("Название или серия") },
                     placeholder = { Text(fallback, maxLines = 1) }, singleLine = true)
                 if (uri != null) Text(listOfNotNull(mediaType(link), uri.host).joinToString("  ·  "), color = Lime)

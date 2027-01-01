@@ -2,13 +2,6 @@ package dev.frame.app
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-// Only catalogue entries and our download descriptors can supply a server identity.
-// File-name guesses are for the local library only.
-data class SiteMedia(val page: String, val post: String, val voice: String, val episode: Episode? = null,
-                     val next: Episode? = null, val quality: String = "") {
-    val identity get() = page.substringBefore('#').substringBefore('?').trimEnd('/')
-}
-
 fun String.postNumber() = secure(this)?.pathSegments?.lastOrNull()?.substringBefore('-')
     ?.takeIf { it.toLongOrNull()?.let { n -> n > 0 } == true }.orEmpty()
 
@@ -27,42 +20,13 @@ fun Video.siteMedia(): SiteMedia? {
         quality = uri.queryParameter("quality").orEmpty())
 }
 
-fun nearEnd(position: Long, duration: Long) =
-    duration > 0 && position > 0 && duration - position <= minOf(60_000L, duration / 5)
-
 fun Video.checkpoint(at: Long, length: Long, ended: Boolean): Video {
     val done = ended || nearEnd(at, length)
     return copy(position = if (done) 0 else resumeAt(at, length), duration = length,
         watched = done, media = siteMedia(), lineup = emptyList())
 }
 
-private val marker = Regex(
-    """(?i)(?:^|[^\p{L}\d])(?:s\s*(\d{1,3})[\s._-]*e\s*(\d{1,4})|(\d{1,3})\s*[xх]\s*(\d{1,4})|(?:сезон|season)[\s.:_-]*(\d{1,3})[\s.,:_-]*(?:серия|episode)[\s.:_-]*(\d{1,4})|(\d{1,3})[\s._-]*сезон[\s.,:_-]+(\d{1,4})[\s._-]*серия)(?![\p{L}\d])"""
-)
-private val resolution = Regex("""(?:^| )(\d{3,4}p|[48]k)(?= |$)""")
-private val videoExt = Regex("""(?i)\.(mp4|m4v|mov|webm|mkv|avi|ts|flv|wmv|3gp)$""")
-
-data class TitleInfo(val name: String, val page: String?, val season: Int?, val number: Int?,
-                     val voice: String, val quality: String) {
-    val serial get() = season != null && number != null
-    val label get() = if (serial) "Сезон $season  ·  Серия $number" else "Фильм"
-    val alias get() = (if (serial) "series:" else "film:") + titleKey(name)
-    val part get() = (season ?: 0) to (number ?: 0)
-}
-
-fun Video.titleInfo(): TitleInfo {
-    val ref = siteMedia()
-    val base = title.replace(videoExt, "")
-    val match = if (ref == null || ref.episode != null) marker.find(base) else null
-    val values = match?.groupValues?.drop(1)?.filter { it.isNotBlank() }.orEmpty()
-    val name = series?.title ?: (if (match != null) base.take(match.range.first) else base.substringBefore(" · "))
-        .trim(' ', '·', '.', '_', '-', '[', '(').ifEmpty { base }
-    val suffix = if (match != null) titleKey(base.drop(match.range.last + 1)) else ""
-    return TitleInfo(name, ref?.identity, (ref?.episode?.season ?: values.getOrNull(0))?.toIntOrNull(),
-        (ref?.episode?.number ?: values.getOrNull(1))?.toIntOrNull(),
-        ref?.voice ?: suffix.replace(resolution, "").trim(),
-        ref?.quality?.lowercase() ?: resolution.find(suffix)?.groupValues?.get(1).orEmpty())
-}
+fun Video.titleInfo() = titleInfo(title, siteMedia(), series?.title)
 
 // Merge old files with managed copies only when a title points to a single catalogue page.
 class TitleIndex(videos: List<Video>) {
@@ -110,20 +74,20 @@ fun continueWatching(history: List<Video>, ready: List<Video>): List<Video> {
     val index = TitleIndex(history + ready)
     val byTitle = ready.groupBy(index::group)
     val result = mutableListOf<Video>()
-    for ((id, entries) in history.groupBy(index::group)) {
-        val local = byTitle[id].orEmpty()
-        val first = entries.first()
-        if (!index.get(first).serial) {
-            // Different movie files have independent positions.
-            entries.filter { !it.watched && it.position > 0 }.forEach { movie ->
-                val copy = local.find { it.samePlayback(movie) }
-                if (copy != null) result.add(copy.withProgress(movie))
-                else if (!movie.url.startsWith("kadr:")) result.add(movie.reopen())
-            }
+    val points = history.mapIndexed { i, video ->
+        val info = index.get(video)
+        val ep = if (info.serial) Episode(info.season.toString(),info.number.toString()) else null
+        WatchPoint(i,index.group(video),ep,video.watched,video.position)
+    }
+    for (point in continueHeads(points)) {
+        val local = byTitle[point.group].orEmpty()
+        val head = history[point.index]
+        if (point.episode == null) {
+            val copy = local.find { it.samePlayback(head) }
+            if (copy != null) result.add(copy.withProgress(head))
+            else if (!head.url.startsWith("kadr:")) result.add(head.reopen())
             continue
         }
-        // Never fall back to an older unfinished episode when the newest one is complete.
-        val head = entries.maxWithOrNull(compareBy({ index.get(it).season }, { index.get(it).number }))!!
         val ref = head.siteMedia()
         if (!head.watched) {
             val part = index.get(head).part
@@ -138,7 +102,7 @@ fun continueWatching(history: List<Video>, ready: List<Video>): List<Video> {
         val follow = head.nextOffline(local)
         if (follow != null) result.add(follow)
         else if (ref?.next != null && head.series != null) {
-            val plan = head.series.copy(episode = ref.next)
+            val plan = head.series.copy(episode = requireNotNull(ref.next))
             result.add(Video("", plan.name, series = plan, media = ref.copy(episode = ref.next, next = null)))
         }
     }

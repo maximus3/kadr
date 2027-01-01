@@ -4,8 +4,11 @@ cd "$(dirname "$0")/.."
 version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
 app="dist/$version/Кадр.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" .build/Kadr.iconset
+scripts/core :shared:linkReleaseFrameworkMacosArm64 :shared:linkReleaseFrameworkMacosX64
 build_arch() {
-    swiftc -target "$1-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" Sources/*.swift -o ".build/Kadr-$1"
+    local target=macosArm64
+    if [[ "$1" == x86_64 ]]; then target=macosX64; fi
+    swiftc -target "$1-apple-macos14.0" -module-cache-path .build/modules -F "../shared/build/bin/$target/releaseFramework" -framework KadrCore -lc++ Sources/*.swift -o ".build/Kadr-$1"
 }
 build_arch x86_64 &
 intel=$!
@@ -14,7 +17,7 @@ wait "$intel"
 lipo -create .build/Kadr-arm64 .build/Kadr-x86_64 -output "$app/Contents/MacOS/Kadr"
 swift -module-cache-path .build/modules scripts/icon.swift
 cp .build/Kadr.icns "$app/Contents/Resources/Kadr.icns"
-cp Resources/Guest.html "$app/Contents/Resources/"
+cp ../shared/web/Guest.html "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

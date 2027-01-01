@@ -1,4 +1,8 @@
 #!/bin/bash
 set -eu
+cd "$(dirname "$0")/.."
 mkdir -p .build
-swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" -typecheck Sources/*.swift
+target=macosArm64
+if [[ "$(uname -m)" == x86_64 ]]; then target=macosX64; fi
+scripts/core ":shared:linkDebugFrameworkMacos${target#macos}"
+swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -F "../shared/build/bin/$target/debugFramework" -framework KadrCore -lc++ -typecheck Sources/*.swift

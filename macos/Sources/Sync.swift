@@ -1,3 +1,4 @@
+import KadrCore
 import Foundation
 import AVFoundation
 
@@ -31,22 +32,16 @@ struct Invite {
     let state: URL
     let token: String
     init?(_ raw: String, loopback: Bool = false) {
-        guard let c = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              c.scheme == "http", let ip = c.host, c.user == nil, c.password == nil, c.query == nil,
-              c.path == "/", let port = c.port, (1...65535).contains(port),
-              let token = c.fragment, UUID(uuidString: token) != nil else { return nil }
-        let octets = ip.split(separator: ".").compactMap { UInt8($0) }
-        guard octets.count == 4, octets.map(String.init).joined(separator: ".") == ip,
-              octets.first == 10 || octets.starts(with:[192,168]) || octets.starts(with:[169,254]) ||
-              (octets[0] == 172 && (16...31).contains(octets[1])) || (loopback && ip == "127.0.0.1") else { return nil }
+        guard SearchKt.isInvite(raw:raw,allowLoopback:loopback),
+              let c = URLComponents(string:raw.trimmingCharacters(in:.whitespacesAndNewlines)),
+              let ip = c.host, let port = c.port, let token = c.fragment else { return nil }
         base = URL(string:"http://\(ip):\(port)")!
         self.token = token
         state = base.appending(path:"\(token)/state/\(UUID().uuidString)")
     }
 
     func media(_ src: String) -> URL? {
-        let prefix = "/\(token)/video/"
-        if src.hasPrefix(prefix), UUID(uuidString:String(src.dropFirst(prefix.count))) != nil {
+        if RoomProtocol.shared.localVideo(path:src,token:token) {
             return URL(string:base.absoluteString + src)
         }
         guard let url = URL(string:src), url.scheme == "https", url.user == nil,

@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [[ -z "${JAVA_HOME:-}" && -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]]; then
+    export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+args=(-Papple)
+# A macOS-only build can use the SDK and linker from Command Line Tools.
+if [[ "$(xcode-select -p)" == */CommandLineTools ]]; then
+    mkdir -p shared/build
+    printf '%s' "$(xcrun --show-sdk-version)" > shared/build/xcode-version.txt
+    args+=(-Pclt -x :shared:xcodeVersion)
+fi
+./gradlew "${args[@]}" "$@"

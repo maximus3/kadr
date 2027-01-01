@@ -13,16 +13,6 @@ fun <T> List<T>.inViewingOrder(video: (T) -> Video): List<T> {
     }
 }
 
-fun Episode.following(available: List<Episode>): Episode? {
-    val s = season.toIntOrNull() ?: return null
-    val n = number.toIntOrNull() ?: return null
-    if (available.none { it.season.toIntOrNull() == s && it.number.toIntOrNull() == n }) return null
-    val later = available.filter { it.season.toIntOrNull() == s && (it.number.toIntOrNull() ?: 0) > n }
-    // A missing episode is a gap, not a season finale.
-    if (later.isNotEmpty()) return later.find { it.number.toIntOrNull() == n + 1 }
-    return available.find { it.season.toIntOrNull() == s + 1 && it.number.toIntOrNull() == 1 }
-}
-
 data class UpNext(val title: String, val open: suspend () -> Video)
 
 suspend fun Frame.resolveStream(video: Video): Video {

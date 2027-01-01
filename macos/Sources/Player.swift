@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import SystemConfiguration
 
 struct Surface:NSViewRepresentable {
     let player:AVPlayer
@@ -167,7 +168,33 @@ struct RoomPanel:View {
     @State private var interfaces = LAN.available
     @State private var ip = ""
     @State private var input = ""
+    @State private var check = ""
     @State private var copied = false
+    private var browserLink: String? {
+        guard var url = URLComponents(string:host.link), url.port != nil,
+              let name = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
+        url.host = name + ".local"
+        return url.string
+    }
+    private func checkPage() async {
+        guard var target = URLComponents(string:host.link), target.port != nil else { check = ""; return }
+        target.fragment = nil
+        guard let url = target.url else { return }
+        check = "Проверяем страницу комнаты…"
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 3
+        let session = URLSession(configuration:config)
+        defer { session.invalidateAndCancel() }
+        let result = try? await session.data(from:url)
+        guard !Task.isCancelled else { return }
+        if let (bytes,response) = result, (response as? HTTPURLResponse)?.statusCode == 200,
+           String(decoding:bytes,as:UTF8.self).contains("Кадр") {
+            check = "Страница комнаты открывается на этом Mac."
+        } else {
+            check = "Страница недоступна на этом Mac. Проверьте выбранную сеть и пересоздайте комнату."
+        }
+    }
     @State private var issue = ""
     var body:some View {
         VStack(alignment:.leading,spacing:18) {
@@ -179,7 +206,7 @@ struct RoomPanel:View {
             }
             if host.active {
                 Text("Вы ведущий  ·  Гостей в комнате  \(host.viewers)").foregroundStyle(lime)
-                Text("На втором Mac откройте «Кадр» → «Смотреть вместе» и вставьте эту ссылку.")
+                Text("Вставьте ссылку в «Смотреть вместе» на Mac, Android или ТВ либо откройте в браузере.")
                 Text(host.link.isEmpty ? "Открываем комнату…" : host.link).font(.system(.body,design:.monospaced)).textSelection(.enabled).padding().background(ink,in:RoundedRectangle(cornerRadius:10))
                 HStack {
                     Primary(copied ? "Скопировано" : "Скопировать ссылку",copied ? "checkmark":"doc.on.doc"){
@@ -188,6 +215,18 @@ struct RoomPanel:View {
                         copied = true
                     }.disabled(host.link.isEmpty)
                     Button("Закрыть комнату"){host.closeRoom();copied=false}
+                }
+                Text(check).font(.callout).foregroundStyle(muted).task(id:host.link) { await checkPage() }
+                DisclosureGroup("Если ссылка не открывается в браузере") {
+                    VStack(alignment:.leading,spacing:8) {
+                        Text("На втором устройстве вставьте полный адрес с http:// в адресную строку. Проверьте доступ браузера к локальной сети, VPN и изоляцию гостей Wi-Fi.")
+                        if let browserLink {
+                            Button("Скопировать запасную ссылку .local для браузера") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(browserLink,forType:.string)
+                            }
+                        }
+                    }.font(.callout).fixedSize(horizontal:false, vertical:true)
                 }
                 if model.playing==nil {
                     Divider()
@@ -217,7 +256,7 @@ struct RoomPanel:View {
                 }
                 if model.playing == nil {
                     Divider()
-                    Text("На втором Mac").font(.headline).foregroundStyle(lime)
+                    Text("На устройстве гостя").font(.headline).foregroundStyle(lime)
                     HStack {
                         TextField("Вставьте ссылку от ведущего",text:$input).textFieldStyle(.roundedBorder).onSubmit{model.join(input)}
                         Secondary("Подключиться","arrow.right"){model.join(input)}.disabled(input.clean.isEmpty)
@@ -225,7 +264,7 @@ struct RoomPanel:View {
                 }
             }
             if !issue.isEmpty || !host.problem.isEmpty {Text(issue.filled ?? host.problem).foregroundStyle(.orange)}
-            Text("Делитесь ссылкой только в доверенной сети. Любой, у кого она есть в этой сети, сможет получить текущее видео или его прямой адрес по HTTP. Для точной синхронизации используйте приложение на обоих Mac.").font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            Text("Делитесь ссылкой только в доверенной сети. Любой, у кого она есть в этой сети, сможет получить текущее видео или его прямой адрес по HTTP. Для точной синхронизации используйте приложение на обоих устройствах.").font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
         }.padding(28).background(panel,in:RoundedRectangle(cornerRadius:22)).onAppear{refresh()}
     }
     func refresh(){interfaces=LAN.available;ip=interfaces.first?.ip ?? ""}

@@ -26,19 +26,6 @@ import java.util.concurrent.TimeUnit
 
 private const val PROGRESS_JOB = 306
 
-// The queue contains catalogue IDs and timestamps only, never cookies, filenames or CDN URLs.
-fun playbackFields(ref: SiteMedia, position: Long, duration: Long): Map<String, String>? {
-    if (duration <= 0 || position <= 0) return null
-    val episode = ref.episode
-    fun valid(value: String) = (value.toLongOrNull() ?: 0) > 0
-    if (!valid(ref.post) || !valid(ref.voice)) return null
-    if (episode != null && (!valid(episode.season) || !valid(episode.number))) return null
-    return mapOf("post_id" to ref.post, "translator_id" to ref.voice,
-        "season" to (episode?.season ?: "0"), "episode" to (episode?.number ?: "0"),
-        "current_time" to (position.coerceAtMost(duration) / 1000.0).toString(),
-        "duration" to (duration / 1000.0).toString())
-}
-
 fun accountId(cookies: String): String? = cookies.split(';').map { it.trim() }
     .firstOrNull { it.startsWith("dle_user_id=") }?.substringAfter('=')
     ?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }

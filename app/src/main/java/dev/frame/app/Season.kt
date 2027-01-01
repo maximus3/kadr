@@ -29,16 +29,9 @@ data class EpisodePlan(
 fun seasonPlan(
     details: Details, voice: Voice, quality: String, season: String,
     available: List<Episode>, selected: Set<String>
-): List<EpisodePlan> = available.asSequence()
-    .filter { it.season == season && it.number in selected }
-    .distinct()
-    .sortedBy { it.number.toIntOrNull() ?: Int.MAX_VALUE }
+): List<EpisodePlan> = selectedEpisodes(available, season, selected)
     .map { EpisodePlan(details.url, details.title, voice.id, voice.name, quality, it, details.id, it.following(available)) }
     .toList()
-
-fun List<Source>.exactQuality(quality: String) = firstOrNull {
-    it.quality.trim().equals(quality.trim(), ignoreCase = true)
-}
 
 fun List<EpisodePlan>.excludingKnown(existing: Set<String>, titles: Set<String>) =
     distinctBy { it.descriptor() }.filterNot { it.descriptor() in existing || it.name in titles }

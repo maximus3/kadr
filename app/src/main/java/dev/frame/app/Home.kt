@@ -48,13 +48,50 @@ fun ActionTile(label: String, icon: ImageVector, modifier: Modifier, click: () -
 
 @Composable
 fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, open: (String) -> Unit, detail: (String) -> Unit, local: () -> Unit,
-         link: () -> Unit, play: (Video) -> Unit) {
+         link: () -> Unit, room: (String) -> Unit, hosting: Boolean, play: (Video) -> Unit) {
     val site = app.site
     var term by rememberSaveable(site) { mutableStateOf("") }
     var query by rememberSaveable(site) { mutableStateOf("") }
     var section by rememberSaveable(site) { mutableIntStateOf(0) }
     var folder by rememberSaveable(site) { mutableStateOf("") }
     var more by rememberSaveable(site) { mutableStateOf("") }
+    var suggestion by remember(site) { mutableStateOf<InputKind?>(null) }
+    fun submit(input: String) {
+        term = input.trim()
+        val kind = classifyInput(term, site)
+        if (kind == InputKind.TITLE) {
+            more = ""
+            query = term
+            suggestion = null
+        } else suggestion = kind
+    }
+    suggestion?.let { kind ->
+        val action = when (kind) {
+            InputKind.ROOM -> "Перейти в комнату"
+            InputKind.PAGE -> "Открыть карточку"
+            InputKind.MEDIA -> "Смотреть"
+            else -> null
+        }
+        AlertDialog(onDismissRequest = { suggestion = null },
+            title = { Text("В поиске введена ссылка") },
+            text = { Text(when (kind) {
+                InputKind.ROOM -> "Это приглашение в комнату. Подключитесь к сети ведущего."
+                InputKind.INCOMPLETE_ROOM -> "Скопируйте полную ссылку комнаты вместе с кодом после #."
+                else -> "Для поиска введите название фильма или сериала."
+            }) },
+            dismissButton = { TextButton({ suggestion = null }, Modifier.remoteFocus()) { Text("Закрыть") } },
+            confirmButton = {
+                if (action != null) TextButton({
+                    suggestion = null
+                    when (kind) {
+                        InputKind.ROOM -> room(term)
+                        InputKind.PAGE -> detail(term)
+                        InputKind.MEDIA -> play(Video(term, "Видео"))
+                        else -> Unit
+                    }
+                }, Modifier.remoteFocus()) { Text(action) }
+            })
+    }
     val sections = listOf("Каталог", "Закладки", "Досмотреть")
     val pageUrl = when {
         more.isNotBlank() -> more
@@ -112,15 +149,13 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
             item(span = full) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (tv) TvSearch(query, "Фильмы и сериалы", Modifier.weight(1f)) {
-                        term = it
-                        query = it
-                        more = ""
+                        submit(it)
                     } else OutlinedTextField(term, { term = it }, Modifier.weight(1f), singleLine = true,
                         shape = CircleShape, placeholder = { Text("Фильмы и сериалы") },
-                        leadingIcon = { IconButton({ more = ""; query = term.trim(); focus.clearFocus() }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Search, "Найти") } },
+                        leadingIcon = { IconButton({ submit(term); focus.clearFocus() }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Search, "Найти") } },
                         trailingIcon = { if (term.isNotEmpty()) IconButton({ term = ""; query = ""; more = "" }, Modifier.remoteFocus()) { Icon(Icons.Rounded.Close, "Сбросить") } },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { more = ""; query = term.trim(); focus.clearFocus() }))
+                        keyboardActions = KeyboardActions(onSearch = { submit(term); focus.clearFocus() }))
                     IconButton({ open("$site/") }, Modifier.remoteFocus()) { Icon(Icons.Rounded.AccountCircle, "Сайт и вход", tint = Lime) }
                 }
             }
@@ -144,6 +179,10 @@ fun Home(app: Frame, revision: Int, copies: List<Copy>, connect: () -> Unit, ope
                     }
                 }
             }
+        }
+        item(span = full) {
+            ActionTile(if (hosting) "Моя комната · В эфире" else "Смотреть вместе",
+                Icons.Rounded.Groups, Modifier.fillMaxWidth()) { room("") }
         }
         if ((section == 0 && query.isBlank() && more.isBlank()) || login || site.isEmpty()) {
             if (resume.isNotEmpty()) {

@@ -1,4 +1,5 @@
 import SwiftUI
+import KadrCore
 import UniformTypeIdentifiers
 import Combine
 
@@ -124,12 +125,13 @@ enum Page:String,CaseIterable {
         return copy
     }
     var continuing:[Movie] {
-        var seen = Set<String>()
-        return history.compactMap { r in
-            if r.movie.episode == nil { return r.done ? nil : r.movie }
-            guard seen.insert(r.movie.group).inserted else { return nil }
-            let top = history.filter{$0.movie.group==r.movie.group && $0.movie.episode != nil}.max{$0.movie.episode! < $1.movie.episode!} ?? r
-            return top.done ? following(top.movie) : top.movie
+        let points = history.enumerated().map { index, record in
+            WatchPoint(index:Int32(index),group:record.movie.group,episode:record.movie.episode?.core,
+                       watched:record.done,position:Int64(record.position*1000))
+        }
+        return PlaybackKt.continueHeads(history:points).compactMap { point in
+            let movie = history[Int(point.index)].movie
+            return point.watched ? following(movie) : movie
         }
     }
     private func finish() {

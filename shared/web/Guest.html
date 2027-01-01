@@ -15,9 +15,11 @@ button:hover{filter:brightness(1.13)}#sound{background:#cbf962;color:#0d1014;fon
 #status{color:#a4adbb;flex:1;font-size:14px}#status:before{content:"●";color:#cbf962;margin-right:8px}
 #clock{font-variant-numeric:tabular-nums}main:fullscreen{background:#000;padding:0}main:fullscreen header,main:fullscreen footer{display:none}
 @media(max-width:650px){footer{flex-wrap:wrap}#status{flex-basis:100%}button{font-size:14px}}
+#code{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(90%,490px);text-align:center}
+#code input{display:block;width:100%;margin:16px 0;padding:12px;border-radius:8px;font:inherit}
 </style>
 <main><header><b>Кадр</b><span id="title"></span><span id="clock"></span></header>
-<section><video preload="auto" muted playsinline disablepictureinpicture disableremoteplayback></video><div id="message">Подключаемся к комнате…</div><button id="join" hidden>▶ Начать просмотр</button></section>
+<section><video preload="auto" muted playsinline disablepictureinpicture disableremoteplayback></video><div id="message">Подключаемся к комнате…</div><button id="join" hidden>▶ Начать просмотр</button><form id="code" hidden><label>Страница комнаты открыта. Вставьте код после # или полную ссылку от ведущего.<input autocomplete="off" maxlength="512" required aria-label="Ссылка или код комнаты"></label><button>Подключиться</button></form></section>
 <footer><span id="status">Совместный просмотр</span><button id="sound">Включить звук</button><button id="full">На весь экран</button></footer></main>
 <script>
 const $ = s => document.querySelector(s), v = $('video'), msg = $('#message'), statusText = $('#status')
@@ -30,7 +32,7 @@ function updateButton(){
   $('#sound').textContent = needsClick ? 'Продолжить просмотр' : sound ? 'Выключить звук' : 'Включить звук'
 }
 function follow(){
-  if(!live || !src || offline) return
+  if(!live || !src || offline || live.src !== src) return
   if(v.error){
     msg.textContent='Не удалось открыть источник. Попробуйте Safari или попросите ведущего выбрать MP4.'
     return
@@ -41,16 +43,17 @@ function follow(){
     return
   }
   msg.textContent = ''
-  const rate = live.rate
-  const target = live.time + (performance.now()-live.at)*rate/1000
+  const elapsed = (performance.now()-live.at)/1000
+  const rate = elapsed < 0 || live.preparing ? 0 : live.rate
+  const target = live.position + Math.max(0,elapsed)*rate
   const delta = target-v.currentTime
-  if(!v.seeking && Math.abs(delta) > (rate ? 0.65 : 0.1)) v.currentTime = Math.max(0, target)
+  if(!v.seeking && Math.abs(delta) > (rate ? 0.35 : 0.1)) v.currentTime = Math.max(0, target)
   if(!rate){
     if(!v.paused) v.pause()
     needsClick = false
     statusText.textContent = 'Ведущий поставил на паузу'
   }else{
-    const speed = rate * (Math.abs(delta) > 0.12 ? 1 + Math.sign(delta)*0.045 : 1)
+    const speed = rate * (Math.abs(delta) > 0.04 ? 1 + Math.sign(delta)*0.045 : 1)
     if(v.playbackRate !== speed) v.playbackRate=speed
     if(v.paused && !needsClick) v.play().catch(e=>{
       if(e.name==='NotAllowedError'){needsClick=true;updateButton()}
@@ -79,11 +82,11 @@ async function poll(){
       msg.textContent='Ведущий выбирает видео'
       statusText.textContent='Вы в комнате'
     }else{
-      live = {...state, at:(performance.now()+start)/2}
+      live = {...state, at:(performance.now()+start)/2 + 1000*(state.anchor-(state.received+state.sent)/2)}
       $('#title').textContent=state.title
       if(src!==state.src){
         src=state.src;needsClick=false;v.muted=!sound;v.src=src;v.load()
-        if(state.rate) v.play().catch(e=>{
+        if(state.rate && live.at <= performance.now()) v.play().catch(e=>{
           if(src===state.src && e.name==='NotAllowedError'){needsClick=true;updateButton()}
         })
       }
@@ -94,8 +97,9 @@ async function poll(){
     msg.textContent='Связь прервалась или ведущий закрыл комнату'
     statusText.textContent='Пробуем подключиться снова…'
   } finally {clearTimeout(timeout)}
-  setTimeout(poll,offline?1500:350)
+  setTimeout(poll,offline?1500:180)
 }
+setInterval(follow,50)
 v.onloadedmetadata=follow
 $('#sound').onclick=()=>{
   if(!needsClick) sound=!sound
@@ -109,6 +113,17 @@ $('#join').onclick=()=>{
 }
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('main').requestFullscreen()
 $('section').ondblclick=$('#full').onclick
-if(/^[a-f0-9-]{36}$/i.test(token)) poll()
-else msg.textContent='Откройте полную ссылку от ведущего, включая # и код после него'
+const valid = value => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+if(valid(token)) poll()
+else {
+  msg.textContent=''
+  $('#code').hidden=false
+  $('#code').onsubmit=event=>{
+    event.preventDefault()
+    const value=$('#code input').value.trim().split('#').pop()
+    if(!valid(value)){statusText.textContent='Проверьте код после #';return}
+    location.hash=value
+    location.reload()
+  }
+}
 </script></html>

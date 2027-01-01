@@ -1,3 +1,4 @@
+import KadrCore
 import WebKit
 
 struct ProgressUpdate: Codable, Equatable {
@@ -85,13 +86,13 @@ struct ProgressUpdate: Codable, Equatable {
         }
         return json
     }
-    func film(_ url:URL) async throws -> Film { try Film(await request(url),url) }
+    func film(_ url:URL) async throws -> Film {
+        let html = try await request(url)
+        return try await Task.detached(priority:.userInitiated) { try Film(html,url) }.value
+    }
     func choices(_ film:Film,_ voice:Voice,_ ep:Episode?) async throws -> [String:Any] {
         guard film.url.origin == base, Int(film.post) != nil, Int(voice.id) != nil else { throw Failure("Нет данных плеера. Откройте страницу на сайте.") }
-        var fields = ["id":film.post,"translator_id":voice.id,"favs":film.favs]
-        if !film.serial { fields["action"]="get_movie"; fields.merge(voice.flags){a,_ in a} }
-        else if let ep { fields["action"]="get_stream"; fields["season"]=String(ep.season); fields["episode"]=String(ep.number) }
-        else { fields["action"]="get_episodes" }
+        let fields = PlayerPageKt.requestFields(post:film.post,favs:film.favs,serial:film.serial,v:voice.core,ep:ep?.core)
         return try await post("get_cdn_series",fields,ref:film.url)
     }
     func lineup(_ f:Film, _ v:Voice) async throws -> [Episode] {
@@ -123,8 +124,10 @@ struct ProgressUpdate: Codable, Equatable {
         guard sync, let page = movie.page, page.origin == base, Int(movie.post) != nil, Int(movie.voice) != nil,
               record.length>0, record.position>0, let owner = await siteCookies(page).first(where:{$0.name=="dle_user_id"})?.value,
               (Int(owner) ?? 0)>0, generation==epoch else { return }
-        let fields = ["post_id":movie.post,"translator_id":movie.voice,"season":String(movie.episode?.season ?? 0),
-                      "episode":String(movie.episode?.number ?? 0),"current_time":String(record.done ? record.length : record.position),"duration":String(record.length)]
+        let ref = SiteMedia(page:page.absoluteString,post:movie.post,voice:movie.voice,
+                            episode:movie.episode?.core,next:movie.next?.core,quality:movie.quality)
+        guard let fields = PlaybackKt.playbackFields(ref:ref,position:Int64((record.done ? record.length : record.position)*1000),
+                                                      duration:Int64(record.length*1000)) else { return }
         pending[owner+"|"+movie.id] = ProgressUpdate(owner:owner,fields:fields)
         await flush()
     }

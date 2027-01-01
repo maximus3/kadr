@@ -309,11 +309,15 @@ class Frame : Application() {
         store.associate(d.request.id, null)
     }
 
+    internal fun cachedStream(uri: Uri, offset: Long): java.io.InputStream {
+        val source = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(null).createDataSource()
+        val spec = androidx.media3.datasource.DataSpec.Builder().setUri(uri).setPosition(offset).build()
+        return androidx.media3.datasource.DataSourceInputStream(source,spec)
+    }
+
     suspend fun export(d: Download, target: Uri) = withContext(Dispatchers.IO) {
         require(target.scheme == "content" && d.state == Download.STATE_COMPLETED && !d.request.publicFile)
-        val source = CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(null).createDataSource()
-        val spec = androidx.media3.datasource.DataSpec(checkNotNull(resolved(d.request)).uri)
-        androidx.media3.datasource.DataSourceInputStream(source, spec).use { input ->
+        cachedStream(checkNotNull(resolved(d.request)).uri,0).use { input ->
             val output = contentResolver.openOutputStream(target, "wt") ?: throw IOException("No file")
             val count = output.use { input.copyTo(it, 128 * 1024) }
             if (count != d.bytesDownloaded) throw IOException("Incomplete file")
