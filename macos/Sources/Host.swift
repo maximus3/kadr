@@ -1,0 +1,173 @@
+import AVFoundation
+import Combine
+
+@MainActor final class Host: ObservableObject {
+    let player = AVPlayer()
+    @Published var link = ""
+    @Published var viewers = 0
+    @Published var time = 0.0
+    @Published var duration = 0.0
+    @Published var speed = 1.0
+    @Published var playing = false
+    @Published var preparing = false
+    @Published var problem = ""
+    @Published var title = ""
+    @Published var active = false
+    private var room: RoomServer?
+    private var native = 0
+    private var acknowledged = -1
+    private var revision = 0
+    private var url: URL?
+    private var preparation: Task<Void,Never>?
+    private var timer: AnyCancellable?
+    private var timeline = Playback()
+    private var end: AnyCancellable?
+    var onEnd: (() -> Void)?
+
+    init() {
+        player.automaticallyWaitsToMinimizeStalling = false
+        timer = Timer.publish(every:0.06, on:.main, in:.common).autoconnect().sink { [weak self] _ in self?.tick() }
+    }
+
+    func create(ip: String, html: Data) {
+        closeRoom()
+        problem = ""
+        active = true
+        let server = RoomServer(html: html)
+        room = server
+        server.update(timeline)
+        server.start(ip:ip, status:{ [weak self, weak server] result in
+            Task { @MainActor in
+                guard let self, self.room === server else { return }
+                switch result {
+                case .success(let url): self.link = url
+                case .failure(let error):
+                    self.closeRoom()
+                    self.problem = "Не удалось создать комнату. " + error.localizedDescription
+                }
+            }
+        }, count:{ [weak self, weak server] count in
+            Task { @MainActor in
+                guard let self, self.room === server else { return }
+                self.viewers = count
+                if count == 0 { self.native = 0 }
+            }
+        }, readiness:{ [weak self, weak server] count, revision in
+            Task { @MainActor in
+                guard let self, self.room === server else { return }
+                let joined = count > self.native
+                self.native = count
+                self.acknowledged = revision
+                // A late join gets a fresh common start, even in the middle of a film.
+                if joined && self.playing && !self.preparing { self.command(self.player.position, play:true) }
+            }
+        })
+    }
+
+    func closeRoom() {
+        room?.stop()
+        room = nil
+        active = false
+        viewers = 0
+        native = 0
+        acknowledged = -1
+        link = ""
+    }
+
+    func open(_ url: URL, title: String, at: Double = 0) {
+        unload()
+        self.title = title
+        self.url = url
+        let item = AVPlayerItem(url:url)
+        player.replaceCurrentItem(with:item)
+        end = NotificationCenter.default.publisher(for:AVPlayerItem.didPlayToEndTimeNotification,object:item)
+            .receive(on:DispatchQueue.main).sink { [weak self, weak item] _ in
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.playing = false
+                self.time = self.player.length
+                self.broadcast(position:self.time,rate:0)
+                self.onEnd?()
+            }
+        command(at,play:true)
+    }
+
+    func unload() {
+        preparation?.cancel()
+        end = nil
+        player.pause()
+        player.replaceCurrentItem(with:nil)
+        preparing = false
+        playing = false
+        url = nil
+        title = ""
+        time = 0
+        duration = 0
+        problem = ""
+        broadcast(position:0,rate:0)
+    }
+
+    func toggle() {
+        command(!playing && duration>0 && time >= duration-0.1 ? 0 : time, play:!playing)
+    }
+    func seek(_ target: Double) { command(target, play:playing) }
+    func changeSpeed(_ value: Double) { speed = value; command(time,play:playing) }
+
+    private func broadcast(position: Double, rate: Double, anchor: Double = clockTime()) {
+        timeline = Playback(url:url, title:title, seconds:position, rate:rate, sampled:anchor,
+                            revision:revision, preparing:preparing, speed:speed)
+        room?.update(timeline)
+    }
+
+    private func command(_ target: Double, play: Bool) {
+        guard url != nil else { return }
+        preparation?.cancel()
+        player.pause()
+        revision += 1
+        time = max(0, duration > 0 ? min(target,duration) : target)
+        playing = play
+        preparing = play
+        problem = ""
+        broadcast(position:time, rate:0)
+        let destination = time
+        preparation = Task {
+            do {
+                try await player.prepare(destination,speed:play ? speed : 0)
+                try Task.checkCancellation()
+                guard play else { return }
+                // Do not let a disconnected or broken client permanently block the host.
+                let timeout = clockTime() + 8
+                while native > 0 && acknowledged != revision && clockTime() < timeout {
+                    try await Task.sleep(for:.milliseconds(20))
+                }
+                try Task.checkCancellation()
+                let start = clockTime() + (native > 0 ? 0.65 : 0.08)
+                preparing = false
+                player.start(at:destination, rate:speed, clock:start)
+                broadcast(position:destination,rate:speed,anchor:start)
+            } catch {
+                if Task.isCancelled { return }
+                problem = error.localizedDescription
+                playing = false
+                preparing = false
+                broadcast(position:destination,rate:0)
+            }
+        }
+    }
+
+    private func tick() {
+        guard url != nil else { return }
+        if player.length != duration { duration = player.length }
+        guard !preparing, playing, clockTime() >= timeline.sampled else { return }
+        let sampled = clockTime()
+        time = player.position
+        if player.currentItem?.status == .failed {
+            problem = "Видео недоступно. Попробуйте другой источник."
+            playing = false
+            broadcast(position:time,rate:0)
+        } else if player.rate == 0 && duration - time > 0.25 && sampled-timeline.sampled > 0.5 {
+            command(time,play:true)
+        } else if player.rate != 0 {
+            broadcast(position:time,rate:speed,anchor:sampled)
+        }
+    }
+}

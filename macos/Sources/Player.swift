@@ -1,0 +1,231 @@
+import SwiftUI
+import AVKit
+
+struct Surface:NSViewRepresentable {
+    let player:AVPlayer
+    func makeNSView(context:Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.allowsPictureInPicturePlayback = false
+        view.player = player
+        return view
+    }
+    func updateNSView(_ view:AVPlayerView,context:Context) { view.player = player }
+}
+
+struct Tracks: View {
+    let player:AVPlayer
+    @State private var audio:AVMediaSelectionGroup?
+    @State private var subtitles:AVMediaSelectionGroup?
+    var body:some View {
+        Menu {
+            if let audio { options(audio) }
+            if let subtitles {
+                Divider()
+                Button("Без субтитров") { player.currentItem?.select(nil,in:subtitles) }
+                options(subtitles)
+            }
+        } label: { Image(systemName:"captions.bubble") }
+        .menuStyle(.borderlessButton).frame(width:38)
+        .disabled(audio==nil && subtitles==nil)
+        .task(id:player.currentItem) {
+            let asset = player.currentItem?.asset
+            audio = try? await asset?.loadMediaSelectionGroup(for:.audible)
+            subtitles = try? await asset?.loadMediaSelectionGroup(for:.legible)
+        }
+    }
+    func options(_ group:AVMediaSelectionGroup) -> some View {
+        ForEach(group.options,id:\.self) { opt in Button(opt.displayName) { player.currentItem?.select(opt,in:group) } }
+    }
+}
+
+struct Cinema: View {
+    @EnvironmentObject var model:Model
+    @ObservedObject var host:Host
+    var guest:Follower?
+    @State private var drag:Double?
+    @State private var volume = 1.0
+    @State private var hidden = false
+    @State private var hideTask: Task<Void,Never>?
+    @State private var trim = false
+    var player:AVPlayer { guest?.player ?? host.player }
+    func show() {
+        hidden = false
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for:.seconds(3))
+            if !Task.isCancelled && (guest != nil || host.playing) { hidden = true }
+        }
+    }
+    var body:some View {
+        ZStack {
+            Color.black
+            Surface(player:player).allowsHitTesting(false)
+            Color.clear.contentShape(Rectangle()).onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
+                .onTapGesture { if guest==nil { host.toggle() }; show() }
+            if host.preparing { VStack(spacing:18){ProgressView(); Text(host.active ? "Готовим совместный старт…" : "Загрузка…")} }
+            if !host.problem.isEmpty { Text(host.problem).padding().background(.black.opacity(0.7)) }
+            if let guest { GuestStatus(guest:guest,hidden:hidden) }
+            if let next = model.next,model.countdown>0 {
+                VStack(spacing:18) {
+                    Text("Далее через \(model.countdown) с").foregroundStyle(lime)
+                    Text(next.name).font(.title2.bold())
+                    HStack {
+                        Button("Отмена"){model.countdown = 0}
+                        Primary("Смотреть сейчас","play.fill"){model.play(next)}
+                    }
+                }.padding(32).background(panel,in:RoundedRectangle(cornerRadius:20))
+            }
+            VStack(spacing:0) {
+                HStack(spacing:18) {
+                    Button { model.close() } label:{ Label(guest == nil ? "Назад" : "Выйти",systemImage:"chevron.left") }
+                    Text(guest?.title ?? host.title).font(.headline).lineLimit(1)
+                    Spacer()
+                    if guest==nil {
+                        Button { model.roomSheet = true } label:{
+                            Label(host.active ? "В комнате · \(host.viewers)" : "Смотреть вместе",systemImage:"person.2.fill").foregroundStyle(lime)
+                        }
+                    }
+                }.padding(24).background(LinearGradient(colors:[.black.opacity(0.9),.clear],startPoint:.top,endPoint:.bottom))
+                Spacer()
+                VStack(spacing:14) {
+                    if guest == nil {
+                        Slider(value:Binding(get:{drag ?? min(host.time,host.duration)},set:{drag=$0}),in:0...max(1,host.duration),onEditingChanged:{ editing in
+                            if !editing, let target = drag { drag = nil;host.seek(target) }
+                        })
+                    }
+                    HStack(spacing:18) {
+                        if let guest {
+                            Button { trim.toggle() } label:{ Label("Задержка",systemImage:"slider.horizontal.3") }
+                                .popover(isPresented:$trim){ Calibration(guest:guest) }
+                        } else {
+                            Button {host.seek(host.time-10)} label:{Image(systemName:"gobackward.10")}.keyboardShortcut(.leftArrow,modifiers:[])
+                            Button {host.toggle();show()} label:{Image(systemName:host.playing ? "pause.fill":"play.fill").font(.title2)}.keyboardShortcut(.space,modifiers:[])
+                            Button {host.seek(host.time+10)} label:{Image(systemName:"goforward.10")}.keyboardShortcut(.rightArrow,modifiers:[])
+                            Text("\(stamp(drag ?? host.time))   /   \(stamp(host.duration))").monospacedDigit()
+                        }
+                        Spacer()
+                        if guest==nil {
+                            Menu(String(format:"%g×",host.speed)) {
+                                ForEach([0.5,0.75,1,1.25,1.5,1.75,2],id:\.self) { n in
+                                    Button(String(format:"%g×",n)){host.changeSpeed(n)}
+                                }
+                            }.menuStyle(.borderlessButton).frame(width:64)
+                        }
+                        Tracks(player:player)
+                        Button { volume = volume>0 ? 0 : 1 } label:{Image(systemName:volume>0 ? "speaker.wave.2.fill":"speaker.slash.fill")}
+                        Slider(value:$volume,in:0...1).frame(width:96).onChange(of:volume){ _,v in player.volume=Float(v) }
+                        Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{Image(systemName:"arrow.up.left.and.arrow.down.right")}
+                            .keyboardShortcut("f",modifiers:[])
+                    }
+                }.padding(24).background(LinearGradient(colors:[.clear,.black.opacity(0.94)],startPoint:.top,endPoint:.bottom))
+            }.opacity(hidden && host.problem.isEmpty ? 0 : 1).allowsHitTesting(!hidden)
+        }.buttonStyle(.plain).font(.system(size:16,weight:.medium))
+        .onContinuousHover{ phase in if case .active = phase {show()} }
+        .onAppear {volume = Double(player.volume);show()}
+        .onDisappear{hideTask?.cancel()}
+        .onExitCommand { if model.countdown>0 {model.countdown=0} else {model.close()} }
+    }
+}
+
+struct GuestStatus:View {
+    @ObservedObject var guest:Follower
+    let hidden:Bool
+    var body:some View {
+        if guest.drift == nil {
+            Text(guest.message).font(.title3).padding().background(.black.opacity(0.7),in:Capsule())
+        } else if !hidden {
+            VStack {
+                Text("Разница позиций \(guest.drift ?? 0) мс   ·   Сеть \(guest.ping) мс").monospacedDigit()
+                    .padding(10).background(.black.opacity(0.7),in:Capsule())
+                Spacer()
+            }.padding(.top,68)
+        }
+    }
+}
+struct Calibration:View {
+    @ObservedObject var guest:Follower
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Text("Поправка на этом Mac").font(.headline)
+            Text("Если здесь звук слышен раньше, увеличьте задержку. Поправка сдвигает и картинку, и звук.").foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            HStack {
+                Button("−"){guest.trim=max(-300,guest.trim-1)}
+                Slider(value:$guest.trim,in:-300...300,step:1)
+                Button("+"){guest.trim=min(300,guest.trim+1)}
+                Text("\(Int(guest.trim)) мс").monospacedDigit()
+            }
+            Button("Сбросить"){guest.trim=0}
+        }.frame(width:340).padding(20)
+    }
+}
+
+struct RoomPanel:View {
+    @EnvironmentObject var model:Model
+    @ObservedObject var host:Host
+    @State private var interfaces = LAN.available
+    @State private var ip = ""
+    @State private var input = ""
+    @State private var copied = false
+    @State private var issue = ""
+    var body:some View {
+        VStack(alignment:.leading,spacing:18) {
+            HStack {
+                Image(systemName:"person.2.fill").foregroundStyle(lime)
+                Text("Совместный просмотр").font(.title.bold())
+                Spacer()
+                if model.roomSheet { Button("Готово"){model.roomSheet=false} }
+            }
+            if host.active {
+                Text("Вы ведущий  ·  Гостей в комнате  \(host.viewers)").foregroundStyle(lime)
+                Text("На втором Mac откройте «Кадр» → «Смотреть вместе» и вставьте эту ссылку.")
+                Text(host.link.isEmpty ? "Открываем комнату…" : host.link).font(.system(.body,design:.monospaced)).textSelection(.enabled).padding().background(ink,in:RoundedRectangle(cornerRadius:10))
+                HStack {
+                    Primary(copied ? "Скопировано" : "Скопировать ссылку",copied ? "checkmark":"doc.on.doc"){
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(host.link,forType:.string)
+                        copied = true
+                    }.disabled(host.link.isEmpty)
+                    Button("Закрыть комнату"){host.closeRoom();copied=false}
+                }
+                if model.playing==nil {
+                    Divider()
+                    Text("Теперь выберите видео. При смене фильма комната останется открытой.").foregroundStyle(muted)
+                    HStack {
+                        Secondary("Открыть файл","folder"){model.choose()}
+                        Secondary("Каталог","film"){model.page = .catalog}
+                        Secondary("По ссылке","link"){model.direct=true}
+                    }
+                }
+            } else {
+                Text("На первом Mac").font(.headline).foregroundStyle(lime)
+                Text("Создайте комнату в одной сети Wi-Fi. Вы выбираете видео и управляете плеером.")
+                HStack {
+                    if !interfaces.isEmpty {
+                        Picker("Сеть",selection:$ip) {
+                            ForEach(interfaces) { i in Text("\(i.ip) · \(i.name)").tag(i.ip) }
+                        }.frame(maxWidth:270)
+                    } else { Text("Подключитесь к локальной сети").foregroundStyle(muted) }
+                    Button { refresh() } label: { Image(systemName:"arrow.clockwise") }
+                    Spacer()
+                    Primary("Создать комнату","plus") {
+                        if let url = Bundle.main.url(forResource:"Guest",withExtension:"html"),let html = try? Data(contentsOf:url) {
+                            host.create(ip:ip,html:html)
+                        } else { issue = "Нет страницы гостя. Запустите собранный Кадр.app." }
+                    }.disabled(ip.isEmpty)
+                }
+                if model.playing == nil {
+                    Divider()
+                    Text("На втором Mac").font(.headline).foregroundStyle(lime)
+                    HStack {
+                        TextField("Вставьте ссылку от ведущего",text:$input).textFieldStyle(.roundedBorder).onSubmit{model.join(input)}
+                        Secondary("Подключиться","arrow.right"){model.join(input)}.disabled(input.clean.isEmpty)
+                    }
+                }
+            }
+            if !issue.isEmpty || !host.problem.isEmpty {Text(issue.filled ?? host.problem).foregroundStyle(.orange)}
+            Text("Делитесь ссылкой только в доверенной сети. Любой, у кого она есть в этой сети, сможет получить текущее видео или его прямой адрес по HTTP. Для точной синхронизации используйте приложение на обоих Mac.").font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+        }.padding(28).background(panel,in:RoundedRectangle(cornerRadius:22)).onAppear{refresh()}
+    }
+    func refresh(){interfaces=LAN.available;ip=interfaces.first?.ip ?? ""}
+}

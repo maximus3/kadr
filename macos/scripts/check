@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+mkdir -p .build
+swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" -typecheck Sources/*.swift

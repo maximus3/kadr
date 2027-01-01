@@ -1,0 +1,31 @@
+import Foundation
+
+@main struct CatalogTest {
+    static func main() throws {
+        let url = URL(string:"https://example.org/series/55-orbit.html")!
+        let f = try Film("""
+        <div class=b-post__title><h1>Орбита</h1></div>
+        <input id=ctrl_favs value=abc>
+        <li class="b-translator__item active" data-translator_id=7 title="Первая"></li>
+        <li class=b-translator__item data-translator_id=8 title="Вторая" data-director=1></li>
+        <ul id="simple-episodes-list-2">
+           <li class=active data-episode_id=3></li><li data-episode_id=4 data-season_id=2></li>
+        </ul>
+        <script>sof.tv.initCDNSeriesEvents(55,7,2,3,{"streams":"[720p]https://test.org/3.mp4"});</script>
+        """,url)
+        precondition(f.serial && f.title=="Орбита" && f.voices.count==2 && f.current?.number==3)
+        precondition(f.sources.first?.quality=="720p" && f.current?.following(f.episodes)?.number==4)
+        let catalog = try Catalog("""
+        <a class=b-favorites_content__cats_list_link href="/favorites/3/"><span class=name>Кино</span></a>
+        <div class=b-videosaves__list_item><div class=title><a href="/film">Фильм</a><small>7 серия</small></div></div>
+        <a rel=next href="/continue/page/2/">→</a>
+        """,url)
+        precondition(catalog.cards.first?.info=="7 серия" && catalog.folders.first?.title=="Кино" && catalog.next?.path=="/continue/page/2")
+        let data = "[480p]https://test.org/v.mp4,[1080p]https://test.org/h.m3u8 or https://test.org/f.mp4,[360p]http://test.org/v.mp4"
+        let options = Source.parse("#h"+Data(data.utf8).base64EncodedString())
+        precondition(options.count==3 && options.first?.url.lastPathComponent=="f.mp4")
+        let local = Movie.file(URL(fileURLWithPath:"Орбита.S01E02.mp4"))
+        precondition(local.episode?.number==2 && local.title=="Орбита")
+        print("Catalog tests passed")
+    }
+}

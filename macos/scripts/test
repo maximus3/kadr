@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build
+compile() {
+    swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" "$@"
+}
+compile Sources/{Media,Catalog,Sync,Room}.swift Tests/CatalogTest.swift -o .build/catalogtest
+.build/catalogtest
+compile Sources/Room.swift Tests/RoomTest.swift -o .build/roomtest
+.build/roomtest
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=480x270:rate=30 -f lavfi -i anullsrc=r=48000:cl=stereo -t 25 -vcodec libx264 -preset ultrafast -g 30 -acodec aac -movflags +faststart .build/sample.mp4
+compile Sources/{Host,Room,Sync}.swift Tests/SyncTest.swift -o .build/synctest
+.build/synctest

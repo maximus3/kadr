@@ -1,0 +1,233 @@
+import Foundation
+import Network
+import CoreMedia
+import UniformTypeIdentifiers
+
+struct LAN: Identifiable {
+    let name: String
+    let ip: String
+    var id: String { ip }
+
+    static var available: [LAN] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return [] }
+        defer { freeifaddrs(list) }
+        var result: [LAN] = []
+        var cursor = list
+        while let p = cursor {
+            let item = p.pointee
+            cursor = item.ifa_next
+            let name = String(cString: item.ifa_name)
+            guard name.hasPrefix("en"), let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
+                  item.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: buf)
+            let octets = ip.split(separator: ".").compactMap { Int($0) }
+            guard octets.count == 4, octets[0] == 10 || octets.starts(with: [192,168]) ||
+                    (octets[0] == 172 && (16...31).contains(octets[1])) || octets.starts(with: [169,254]) else { continue }
+            result.append(LAN(name: name, ip: ip))
+        }
+        return result.sorted { $0.name < $1.name }
+    }
+}
+
+func clockTime() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+
+struct Playback {
+    var url: URL?
+    var title = ""
+    var seconds = 0.0
+    var rate = 0.0
+    var sampled = clockTime()
+    var revision = 0
+    var preparing = false
+    var speed = 1.0
+}
+
+// Only single byte ranges are needed by HTML video. End is exclusive.
+func byteRange(_ header: String?, size: Int64) -> Range<Int64>? {
+    guard let header else { return 0..<size }
+    guard header.hasPrefix("bytes="), size > 0 else { return nil }
+    let parts = header.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 2, parts.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return nil }
+    if parts[0].isEmpty {
+        guard let n = Int64(parts[1]), n > 0 else { return nil }
+        return max(0, size - n)..<size
+    }
+    guard let start = Int64(parts[0]), start < size else { return nil }
+    if parts[1].isEmpty { return start..<size }
+    guard let end = Int64(parts[1]), end >= start else { return nil }
+    return start..<(min(end, size - 1) + 1)
+}
+
+// All mutable state and connection callbacks live on one serial queue.
+final class RoomServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "dev.frame.kadr.room")
+    private let token = UUID().uuidString
+    private let html: Data
+    private var listener: NWListener?
+    private var connections = [ObjectIdentifier: NWConnection]()
+    private var sending = Set<ObjectIdentifier>()
+    private var viewers = [UUID: Double]()
+    private var native = [UUID: (time: Double, ready: Int)]()
+    private var onReady: ((Int,Int) -> Void)?
+    private var timer: DispatchSourceTimer?
+    private var video = Playback()
+    private var generation = UUID().uuidString
+
+    init(html: Data) { self.html = html }
+
+    func start(ip: String, status: @escaping (Result<String,Error>) -> Void, count: @escaping (Int) -> Void, readiness: @escaping (Int,Int) -> Void = { _,_ in }) {
+        queue.async { self.onReady = readiness }
+        queue.async { [self] in
+            do {
+                let params = NWParameters.tcp
+                params.requiredLocalEndpoint = .hostPort(host: .init(ip), port: .any)
+                let server = try NWListener(using: params)
+                listener = server
+                server.newConnectionHandler = { [weak self] c in self?.accept(c) }
+                server.stateUpdateHandler = { [weak self, weak server] state in
+                    guard let self, self.listener != nil else { return }
+                    switch state {
+                    case .ready:
+                        if let port = server?.port { status(.success("http://\(ip):\(port)/#\(self.token)")) }
+                    case .failed(let error), .waiting(let error): status(.failure(error))
+                    default: break
+                    }
+                }
+                let clock = DispatchSource.makeTimerSource(queue: queue)
+                clock.schedule(deadline: .now(), repeating: 1)
+                clock.setEventHandler { [weak self] in
+                    guard let self else { return }
+                    let now = clockTime()
+                    self.native = self.native.filter { now - $0.value.time < 3 }
+                    self.viewers = self.viewers.filter { now - $0.value < 5 }
+                    count(self.viewers.count)
+                }
+                clock.resume()
+                timer = clock
+                server.start(queue: queue)
+            } catch { status(.failure(error)) }
+        }
+    }
+
+    func update(_ next: Playback) {
+        queue.async { [self] in
+            if video.url != next.url {
+                for key in sending { connections[key]?.cancel() }
+                generation = UUID().uuidString
+            }
+            video = next
+        }
+    }
+
+    func stop() {
+        queue.async { [self] in
+            timer?.cancel()
+            listener?.cancel()
+            listener = nil
+            connections.values.forEach { $0.cancel() }
+            connections.removeAll()
+            video = Playback()
+        }
+    }
+
+    private func accept(_ c: NWConnection) {
+        guard listener != nil, connections.count < 48 else { c.cancel(); return }
+        let key = ObjectIdentifier(c)
+        connections[key] = c
+        c.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.connections.removeValue(forKey: key)?.cancel()
+                self?.sending.remove(key)
+            default: break
+            }
+        }
+        c.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 8) { [weak self, weak c] in
+            if self?.sending.contains(key) != true { c?.cancel() }
+        }
+        read(c, Data())
+    }
+
+    private func read(_ c: NWConnection, _ input: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, done, error in
+            guard let self, let data, error == nil, self.listener != nil else { c.cancel(); return }
+            let bytes = input + data
+            guard bytes.count <= 16384 else { c.cancel(); return }
+            if let end = bytes.range(of: Data("\r\n\r\n".utf8)) {
+                self.respond(c, String(decoding: bytes[..<end.lowerBound], as: UTF8.self))
+            } else if done { c.cancel() }
+            else { self.read(c, bytes) }
+        }
+    }
+
+    private func respond(_ c: NWConnection, _ request: String) {
+        let received = clockTime()
+        let lines = request.components(separatedBy: "\r\n")
+        let cmd = lines[0].split(separator: " ")
+        let head = cmd.first == "HEAD"
+        let headers = "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n"
+        func reply(_ code: String, _ type: String = "text/plain", _ bytes: Data = Data(), extra: String = "") {
+            var out = Data("HTTP/1.1 \(code)\r\n\(headers)\(extra)Content-Type: \(type)\r\nContent-Length: \(bytes.count)\r\n\r\n".utf8)
+            if !head { out += bytes }
+            c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+        }
+        guard cmd.count == 3, head || cmd[0] == "GET" else { reply("405 Method Not Allowed"); return }
+        let path = String(cmd[1])
+        if path == "/" { reply("200 OK", "text/html; charset=utf-8", html); return }
+        let prefix = "/\(token)/"
+        guard path.hasPrefix(prefix) else { reply("404 Not Found"); return }
+        let route = String(path.dropFirst(prefix.count))
+        if route.hasPrefix("state/"), let id = UUID(uuidString: String(route.dropFirst(6))) {
+            let now = clockTime()
+            if viewers.count < 128 || viewers[id] != nil { viewers[id] = now }
+            if let header = lines.first(where: { $0.lowercased().hasPrefix("x-kadr-ready:") }),
+               let n = Int(header.dropFirst("x-kadr-ready:".count).trimmingCharacters(in: .whitespaces)),
+               native.count < 16 || native[id] != nil {
+                native[id] = (now, n)
+                let revision = video.revision
+                onReady?(native.count, native.values.allSatisfy { $0.ready == revision } ? revision : -1)
+            }
+            var src = ""
+            if let url = video.url {
+                if url.isFileURL { src = prefix + "video/" + generation }
+                else if url.scheme == "https" { src = url.absoluteString }
+            }
+            let state: [String:Any] = ["src":src, "title":video.title, "rate":video.rate,
+                "time":video.seconds + max(0, now - video.sampled) * video.rate,
+                "position":video.seconds, "anchor":video.sampled, "revision":video.revision,
+                "preparing":video.preparing, "speed":video.speed, "received":received, "sent":clockTime()]
+            reply("200 OK", "application/json", (try? JSONSerialization.data(withJSONObject: state)) ?? Data())
+            return
+        }
+        guard route == "video/" + generation, let file = video.url, file.isFileURL,
+              let handle = try? FileHandle(forReadingFrom: file),
+              let length = try? handle.seekToEnd(), length <= Int64.max else { reply("404 Not Found"); return }
+        let size = Int64(length)
+        let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        guard let bytes = byteRange(range, size: size), (try? handle.seek(toOffset: UInt64(bytes.lowerBound))) != nil else {
+            reply("416 Range Not Satisfiable", extra: "Content-Range: bytes */\(size)\r\n")
+            return
+        }
+        let code = range == nil ? "200 OK" : "206 Partial Content"
+        let bounds = range == nil ? "" : "Content-Range: bytes \(bytes.lowerBound)-\(bytes.upperBound - 1)/\(size)\r\n"
+        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "video/mp4"
+        let response = "HTTP/1.1 \(code)\r\n\(headers)\(bounds)Accept-Ranges: bytes\r\nContent-Type: \(mime)\r\nContent-Length: \(bytes.count)\r\n\r\n"
+        sending.insert(ObjectIdentifier(c))
+        c.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] error in
+            guard !head, error == nil else { c.cancel(); return }
+            self?.pump(c, handle, bytes.count)
+        })
+    }
+
+    private func pump(_ c: NWConnection, _ file: FileHandle, _ remaining: Int) {
+        guard remaining > 0, let data = try? file.read(upToCount: min(remaining, 256 * 1024)), !data.isEmpty else { c.cancel(); return }
+        c.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard error == nil else { c.cancel(); return }
+            self?.pump(c, file, remaining - data.count)
+        })
+    }
+}

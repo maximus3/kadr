@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="dist/Кадр.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" .build/Kadr.iconset
+build_arch() {
+    swiftc -target "$1-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" Sources/*.swift -o ".build/Kadr-$1"
+}
+build_arch x86_64 &
+intel=$!
+build_arch arm64
+wait "$intel"
+lipo -create .build/Kadr-arm64 .build/Kadr-x86_64 -output "$app/Contents/MacOS/Kadr"
+swift -module-cache-path .build/modules scripts/icon.swift
+cp .build/Kadr.icns "$app/Contents/Resources/Kadr.icns"
+cp Resources/Guest.html "$app/Contents/Resources/"
+cp Resources/Info.plist "$app/Contents/"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+ditto -c -k --keepParent "$app" dist/Kadr-macOS.zip
+file "$app/Contents/MacOS/Kadr"
