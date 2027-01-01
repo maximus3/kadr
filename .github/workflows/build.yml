@@ -20,5 +20,5 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
-      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - run: ./scripts/android-sdk.sh 'platforms;android-35' 'build-tools;35.0.0'
       - run: make check build-debug
