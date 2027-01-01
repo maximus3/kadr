@@ -14,6 +14,7 @@ import Combine
     @Published var problem = ""
     @Published var title = ""
     @Published var active = false
+    @Published private(set) var online = false
     private var room: RoomServer?
     private var resumedBuffer = false
     private var native = 0
@@ -31,11 +32,12 @@ import Combine
         timer = Timer.publish(every:0.06, on:.main, in:.common).autoconnect().sink { [weak self] _ in self?.tick() }
     }
 
-    func create(ip: String, html: Data) {
+    func create(ip: String, html: Data, online: Bool = false) {
         closeRoom()
         problem = ""
+        self.online = online
         active = true
-        let server = RoomServer(html: html)
+        let server = RoomServer(html: html, online:online)
         room = server
         server.update(timeline)
         server.start(ip:ip, status:{ [weak self, weak server] result in
@@ -67,6 +69,7 @@ import Combine
         room?.stop()
         room = nil
         active = false
+        online = false
         viewers = 0
         native = 0
         acknowledged = -1
@@ -143,7 +146,7 @@ import Combine
                     try await Task.sleep(for:.milliseconds(20))
                 }
                 try Task.checkCancellation()
-                let start = clockTime() + (native > 0 ? 0.65 : 0.08)
+                let start = clockTime() + (native > 0 ? (online ? 1.2 : 0.65) : 0.08)
                 preparing = false
                 player.start(at:destination, rate:speed, clock:start)
                 broadcast(position:destination,rate:speed,anchor:start)

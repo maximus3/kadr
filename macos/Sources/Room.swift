@@ -9,7 +9,9 @@ struct LAN: Identifiable {
     let ip: String
     var id: String { ip }
 
-    static var available: [LAN] {
+    static var available: [LAN] { addresses(online:false) }
+
+    static func addresses(online: Bool) -> [LAN] {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return [] }
         defer { freeifaddrs(list) }
@@ -19,11 +21,15 @@ struct LAN: Identifiable {
             let item = p.pointee
             cursor = item.ifa_next
             let name = String(cString: item.ifa_name)
-            guard name.hasPrefix("en"), let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
+            guard (online ? name.hasPrefix("utun") : name.hasPrefix("en")), let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
                   item.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
             var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
             let ip = String(cString: buf)
+            if online {
+                if RoomProtocol.shared.onlineAddress(ip:ip) { result.append(LAN(name:name,ip:ip)) }
+                continue
+            }
             let octets = ip.split(separator: ".").compactMap { Int($0) }
             guard octets.count == 4, octets[0] == 10 || octets.starts(with: [192,168]) ||
                     (octets[0] == 172 && (16...31).contains(octets[1])) || octets.starts(with: [169,254]) else { continue }
@@ -67,7 +73,17 @@ final class RoomServer: @unchecked Sendable {
     private var video = Playback()
     private var generation = UUID().uuidString
 
-    init(html: Data) { self.html = html }
+    private let online: Bool
+    private var streams: RoomStreams?
+    private var transfers = [ObjectIdentifier: StreamTransfer]()
+
+    private let upstream: URLSessionConfiguration
+
+    init(html: Data, online: Bool = false, upstream: URLSessionConfiguration = .ephemeral) {
+        self.upstream = upstream
+        self.html = html
+        self.online = online
+    }
 
     func start(ip: String, status: @escaping (Result<String,Error>) -> Void, count: @escaping (Int) -> Void, readiness: @escaping (Int,Int) -> Void = { _,_ in }) {
         queue.async { self.onReady = readiness }
@@ -108,6 +124,10 @@ final class RoomServer: @unchecked Sendable {
             if video.url != next.url {
                 for key in sending { connections[key]?.cancel() }
                 generation = UUID().uuidString
+                streams = nil
+                if online, let url = next.url, url.scheme == "https", url.user == nil, url.password == nil {
+                    streams = RoomStreams(root:"/\(token)/video/\(generation)",source:url.absoluteString)
+                }
             }
             video = next
         }
@@ -120,6 +140,9 @@ final class RoomServer: @unchecked Sendable {
             listener = nil
             connections.values.forEach { $0.cancel() }
             connections.removeAll()
+            transfers.values.forEach { $0.cancel() }
+            transfers.removeAll()
+            streams = nil
             video = Playback()
         }
     }
@@ -133,6 +156,7 @@ final class RoomServer: @unchecked Sendable {
             case .failed, .cancelled:
                 self?.connections.removeValue(forKey: key)?.cancel()
                 self?.sending.remove(key)
+                self?.transfers.removeValue(forKey:key)?.cancel()
             default: break
             }
         }
@@ -185,7 +209,7 @@ final class RoomServer: @unchecked Sendable {
             var src = ""
             if let url = video.url {
                 if url.isFileURL { src = prefix + "video/" + generation }
-                else if url.scheme == "https" { src = url.absoluteString }
+                else if url.scheme == "https" { src = online ? streams?.entry ?? "" : url.absoluteString }
             }
             let state: [String:Any] = ["src":src, "title":video.title, "rate":video.rate,
                 "time":video.seconds + max(0, now - video.sampled) * video.rate,
@@ -194,11 +218,19 @@ final class RoomServer: @unchecked Sendable {
             reply("200 OK", "application/json", (try? JSONSerialization.data(withJSONObject: state)) ?? Data())
             return
         }
+        let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        if let streams, let raw = streams.lookup(path:path), let url = URL(string:raw) {
+            let key = ObjectIdentifier(c)
+            let transfer = StreamTransfer(connection:c,streams:streams,path:path,headers:headers,head:head)
+            sending.insert(key)
+            transfers[key] = transfer
+            transfer.start(url:url,range:range,queue:queue,config:upstream)
+            return
+        }
         guard route == "video/" + generation, let file = video.url, file.isFileURL,
               let handle = try? FileHandle(forReadingFrom: file),
               let length = try? handle.seekToEnd(), length <= Int64.max else { reply("404 Not Found"); return }
         let size = Int64(length)
-        let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
         guard let bytes = byteRange(range, size: size), (try? handle.seek(toOffset: UInt64(bytes.lowerBound))) != nil else {
             reply("416 Range Not Satisfiable", extra: "Content-Range: bytes */\(size)\r\n")
             return

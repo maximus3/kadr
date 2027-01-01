@@ -32,6 +32,25 @@ class CoreTest {
         assertEquals(10,titleInfo("Сериал S01E10.mp4",null,null).number)
     }
 
+    @Test fun onlineInvitesAndOpaquePlaylists() {
+        for (ip in listOf("100.64.0.1","100.127.255.254")) assertTrue(isInvite("http://$ip:52344/#$id"))
+        for (ip in listOf("100.63.1.1","100.128.1.1","100.100.100.100","8.8.8.8")) assertFalse(isInvite("http://$ip:52344/#$id"))
+        val root = "/$id/video/$id"
+        val streams = RoomStreams(root,"https://media.example.org/stream/main.m3u8?secret")
+        val master = streams.playlist(streams.entry,"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=222\nhi/index.m3u8?t=secret")!!
+        assertFalse("secret" in master)
+        val child = master.trim().substringAfterLast('\n')
+        val body = streams.playlist(child,"#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5,\nseg.ts?secret")!!
+        assertFalse("secret" in body)
+        val segment = body.trim().substringAfterLast('\n')
+        assertTrue(RoomProtocol.localVideo(segment,id))
+        assertEquals("https://media.example.org/stream/hi/seg.ts?secret",streams.lookup(segment))
+        assertNull(streams.lookup("$root/../video"))
+        for (line in listOf("https://other.example.org/x","http://127.0.0.1/x","file:///tmp/x","#EXT-X-KEY:METHOD=AES-128,URI=\"secret\"")) {
+            assertNull(streams.playlist(child,"#EXTM3U\n$line"))
+        }
+    }
+
     @Test fun byteRanges() {
         assertTrue(RoomProtocol.localVideo("/$id/video/$id",id))
         assertFalse(RoomProtocol.localVideo("/$id/video/../$id",id))

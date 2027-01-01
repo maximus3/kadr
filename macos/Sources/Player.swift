@@ -174,12 +174,13 @@ struct RoomPanel:View {
     @EnvironmentObject var model:Model
     @ObservedObject var host:Host
     @State private var interfaces = LAN.available
+    @State private var online = false
     @State private var ip = ""
     @State private var input = ""
     @State private var check = ""
     @State private var copied = false
     private var browserLink: String? {
-        guard var url = URLComponents(string:host.link), url.port != nil,
+        guard !host.online, var url = URLComponents(string:host.link), url.port != nil,
               let name = SCDynamicStoreCopyLocalHostName(nil) as String? else { return nil }
         url.host = name + ".local"
         return url.string
@@ -213,7 +214,7 @@ struct RoomPanel:View {
                 if model.roomSheet { Button("Готово"){model.roomSheet=false} }
             }
             if host.active {
-                Text("Вы ведущий  ·  Гостей в комнате  \(host.viewers)").foregroundStyle(lime)
+                Text("\(host.online ? "Онлайн" : "Локально")  ·  Вы ведущий  ·  Гостей в комнате  \(host.viewers)").foregroundStyle(lime)
                 Text("Вставьте ссылку в «Смотреть вместе» на Mac, Android или ТВ либо откройте в браузере.")
                 Text(host.link.isEmpty ? "Открываем комнату…" : host.link).font(.system(.body,design:.monospaced)).textSelection(.enabled).padding().background(ink,in:RoundedRectangle(cornerRadius:10))
                 HStack {
@@ -227,7 +228,7 @@ struct RoomPanel:View {
                 Text(check).font(.callout).foregroundStyle(muted).task(id:host.link) { await checkPage() }
                 DisclosureGroup("Если ссылка не открывается в браузере") {
                     VStack(alignment:.leading,spacing:8) {
-                        Text("На втором устройстве вставьте полный адрес с http:// в адресную строку. Проверьте доступ браузера к локальной сети, VPN и изоляцию гостей Wi-Fi.")
+                        Text(host.online ? "Подключите оба устройства к Tailscale и разрешите гостю доступ к устройству ведущего. Вставьте полную ссылку, включая код после #." : "На втором устройстве вставьте полный адрес с http:// в адресную строку. Проверьте доступ браузера к локальной сети, VPN и изоляцию гостей Wi-Fi.")
                         if let browserLink {
                             Button("Скопировать запасную ссылку .local для браузера") {
                                 NSPasteboard.general.clearContents()
@@ -246,19 +247,27 @@ struct RoomPanel:View {
                     }
                 }
             } else {
-                Text("На первом Mac").font(.headline).foregroundStyle(lime)
-                Text("Создайте комнату в одной сети Wi-Fi. Вы выбираете видео и управляете плеером.")
+                Picker("Создать комнату",selection:$online) {
+                    Text("В одной сети").tag(false)
+                    Text("Через интернет").tag(true)
+                }.pickerStyle(.segmented).onChange(of:online) { _,_ in refresh() }
+                if online {
+                    Text("Видео раздаёт этот Mac. Включите Tailscale на обоих устройствах и разрешите гостю подключаться к этому Mac.")
+                    Link("Установить Tailscale",destination:URL(string:"https://tailscale.com/download")!)
+                } else {
+                    Text("Подключите устройства к одной сети Wi-Fi или Ethernet.")
+                }
                 HStack {
                     if !interfaces.isEmpty {
                         Picker("Сеть",selection:$ip) {
                             ForEach(interfaces) { i in Text("\(i.ip) · \(i.name)").tag(i.ip) }
                         }.frame(maxWidth:270)
-                    } else { Text("Подключитесь к локальной сети").foregroundStyle(muted) }
+                    } else { Text(online ? "Включите Tailscale и обновите список" : "Подключитесь к локальной сети").foregroundStyle(muted) }
                     Button { refresh() } label: { Image(systemName:"arrow.clockwise") }
                     Spacer()
                     Primary("Создать комнату","plus") {
                         if let url = Bundle.main.url(forResource:"Guest",withExtension:"html"),let html = try? Data(contentsOf:url) {
-                            host.create(ip:ip,html:html)
+                            host.create(ip:ip,html:html,online:online)
                         } else { issue = "Нет страницы гостя. Запустите собранный Кадр.app." }
                     }.disabled(ip.isEmpty)
                 }
@@ -272,8 +281,8 @@ struct RoomPanel:View {
                 }
             }
             if !issue.isEmpty || !host.problem.isEmpty {Text(issue.filled ?? host.problem).foregroundStyle(.orange)}
-            Text("Делитесь ссылкой только в доверенной сети. Любой, у кого она есть в этой сети, сможет получить текущее видео или его прямой адрес по HTTP. Для точной синхронизации используйте приложение на обоих устройствах.").font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
+            Text((host.active ? host.online : online) ? "Поделитесь ссылкой только с теми, кому доверяете. Гость может сохранить видео. Передавайте только разрешённые материалы." : "Делитесь ссылкой только в доверенной сети. Любой, у кого она есть в этой сети, сможет получить текущее видео или его прямой адрес по HTTP. Для точной синхронизации используйте приложение на обоих устройствах.").font(.callout).foregroundStyle(muted).fixedSize(horizontal:false,vertical:true)
         }.padding(28).background(panel,in:RoundedRectangle(cornerRadius:22)).onAppear{refresh()}
     }
-    func refresh(){interfaces=LAN.available;ip=interfaces.first?.ip ?? ""}
+    func refresh(){interfaces=LAN.addresses(online:online);ip=interfaces.first?.ip ?? ""}
 }

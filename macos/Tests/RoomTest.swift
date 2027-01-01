@@ -1,5 +1,29 @@
 import Foundation
 
+private final class StreamFixture: URLProtocol {
+    override class func canInit(with request:URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        precondition(url.host == "cdn.example.org" && request.value(forHTTPHeaderField:"Cookie") == nil)
+        let hls = url.pathExtension == "m3u8"
+        let range = request.value(forHTTPHeaderField:"Range")
+        let data = hls ? Data("#EXTM3U\n#EXTINF:2,\npart.ts?private\n#EXT-X-ENDLIST".utf8)
+            : Data((range == nil ? "012345" : "234").utf8)
+        var headers = ["Content-Type":hls ? "application/vnd.apple.mpegurl" : "video/mp4",
+                       "Content-Length":String(data.count)]
+        if range != nil {
+            precondition(range == "bytes=2-4")
+            headers["Content-Range"] = "bytes 2-4/6"
+        }
+        let response = HTTPURLResponse(url:url,statusCode:range == nil ? 200 : 206,httpVersion:nil,headerFields:headers)!
+        client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        client?.urlProtocol(self,didLoad:data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 @main struct RoomTest {
     static func main() async throws {
         precondition(byteRange("bytes=-12", size: 10) == 0..<10)
@@ -53,6 +77,32 @@ import Foundation
         server.stop()
         try await Task.sleep(for:.milliseconds(100))
         do { _ = try await request(state); fatalError("Room still open") } catch { }
-        print("Room tests passed")
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StreamFixture.self]
+        let online = RoomServer(html:Data(),online:true,upstream:config)
+        defer { online.stop() }
+        let invite: String = try await withCheckedThrowingContinuation { continuation in
+            online.start(ip:"127.0.0.1",status:{continuation.resume(with:$0)},count:{_ in})
+        }
+        let address = invite.components(separatedBy:"/#")
+        func asset(_ name:String) async throws -> String {
+            online.update(Playback(url:URL(string:"https://cdn.example.org/\(name)?private")))
+            let state = try await request("\(address[0])/\(address[1])/state/\(UUID().uuidString)")
+            let json = try JSONSerialization.jsonObject(with:state) as! [String:Any]
+            let src = json["src"] as! String
+            precondition(src.hasPrefix("/\(address[1])/video/") && !src.contains("private"))
+            return address[0] + src
+        }
+        let mp4 = try await asset("film.mp4")
+        let bytes = try await request(mp4,206,bytes:"bytes=2-4")
+        precondition(bytes == Data("234".utf8))
+        let hls = try await asset("media.m3u8")
+        _ = try await request(mp4,404)
+        let text = String(decoding:try await request(hls),as:UTF8.self)
+        precondition(!text.contains("private"))
+        let path = text.split(separator:"\n").first { $0.hasPrefix("/") }!
+        let segment = try await request(address[0] + path)
+        precondition(segment == Data("012345".utf8))
+        print("LAN and online room tests passed")
     }
 }

@@ -2,6 +2,7 @@ package dev.frame.app
 
 import org.junit.Assert.*
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -10,6 +11,42 @@ import java.net.URL
 import java.util.UUID
 
 class RoomTransportTest {
+    @Test fun onlineRoomRelaysOnlyTheChosenStream() {
+        val token = "private-query"
+        val client = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            assertEquals("media.example.org",req.url.host)
+            assertNull(req.header("Cookie"))
+            val playlist = req.url.encodedPath.endsWith("m3u8")
+            val range = req.header("Range")
+            val text = when {
+                playlist -> "#EXTM3U\n#EXTINF:2,\npart.ts?$token\n#EXT-X-ENDLIST"
+                range == "bytes=2-4" -> "234"
+                else -> "012345"
+            }
+            val mime = if (playlist) "application/vnd.apple.mpegurl" else "video/mp4"
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (range == null) 200 else 206).message("OK")
+                .header("Content-Type",mime).header("Content-Length",text.length.toString())
+                .body(text.toResponseBody()).build()
+        }.build()
+        RoomHost("127.0.0.1",byteArrayOf(),loopback=true,online=true,upstream=client).use { host ->
+            val viewer = RoomClient(host.link,loopback=true)
+            host.video = Broadcast(remote="https://media.example.org/video.mp4?$token")
+            val state = viewer.state(-1)
+            assertFalse(state.toString().contains(token))
+            val video = state.getString("src")
+            assertEquals("234",viewer.file(video,2,3).first.use { it.readBytes().decodeToString() })
+            host.video = Broadcast(remote="https://media.example.org/master.m3u8?$token")
+            assertThrows(IOException::class.java) { viewer.file(video,0,3) }
+            val playlist = viewer.state(-1).getString("src")
+            val text = viewer.file(playlist,0,-1).first.use { it.readBytes().decodeToString() }
+            assertFalse(text.contains(token))
+            val segment = text.lines().first { it.startsWith("/") }
+            assertEquals("012345",viewer.file(segment,0,-1).first.use { it.readBytes().decodeToString() })
+        }
+    }
+
     @Test fun liveRoom() {
         val host = RoomHost("127.0.0.1","Kadr".toByteArray(),loopback=true)
         val client = RoomClient(host.link,loopback=true)

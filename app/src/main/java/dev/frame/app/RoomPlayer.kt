@@ -26,6 +26,7 @@ import androidx.media3.common.*
 import androidx.media3.datasource.*
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.OkHttpClient
@@ -40,7 +41,7 @@ private class GuestSource(val client: RoomClient, val path: String) : BaseDataSo
     override fun getUri() = current
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
-        val (input, size) = client.file(path, dataSpec.position, dataSpec.length)
+        val (input, size) = client.file(dataSpec.uri.path ?: path, dataSpec.position, dataSpec.length)
         stream = input
         current = dataSpec.uri
         transferStarted(dataSpec)
@@ -119,6 +120,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
         val client = RoomClient(link)
         var clock = Offset()
         var lastOk = monotonic()
+        var lastNetworkCheck = Double.NEGATIVE_INFINITY
         var revision = -1
         var source = ""
         var ready = -1
@@ -127,7 +129,13 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
         while (isActive) {
             val t1 = monotonic()
             try {
-                val state = withContext(Dispatchers.IO) { client.state(ready) }
+                val state = withContext(Dispatchers.IO) {
+                    if (client.online && t1 - lastNetworkCheck > 1) {
+                        roomAddress(context,true)
+                        lastNetworkCheck = t1
+                    }
+                    client.state(ready)
+                }
                 val now = monotonic()
                 val offset = clock.add(t1,state.getDouble("received"),state.getDouble("sent"),now)
                 lastOk = now
@@ -149,9 +157,13 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                     player.pause()
                     if (src != source) {
                         val media = when {
-                            client.isFile(src) -> ProgressiveMediaSource.Factory { GuestSource(client,src) }
-                                .createMediaSource(MediaItem.fromUri("kadr-room://local/video"))
-                            secure(src) != null -> streams.createMediaSource(MediaItem.fromUri(src))
+                            client.isFile(src) -> {
+                                val item = MediaItem.fromUri("kadr-room://local$src")
+                                val factory = DataSource.Factory { GuestSource(client,src) }
+                                if (src.endsWith(".m3u8")) HlsMediaSource.Factory(factory).createMediaSource(item)
+                                else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+                            }
+                            !client.online && secure(src) != null -> streams.createMediaSource(MediaItem.fromUri(src))
                             else -> throw IOException("Unsupported room source")
                         }
                         player.setMediaSource(media,target)
@@ -204,7 +216,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                     player.pause()
                     if (source.isNotEmpty()) { player.clearMediaItems(); source = ""; clock = Offset() }
                     ready = -1
-                    notice = "Нет связи. Проверьте Wi-Fi, адрес и доступ к локальной сети."
+                    notice = if (client.online) "Проверьте подключение к Tailscale и доступ к ведущему." else "Нет связи. Проверьте Wi-Fi, адрес и доступ к локальной сети."
                 }
                 delay(400)
             }

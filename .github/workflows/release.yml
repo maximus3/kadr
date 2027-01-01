@@ -84,4 +84,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Кадр $VERSION" \
             --notes-file "for_release/$GITHUB_REF_NAME/CHANGELOG.md" \
             "dist/Kadr-$VERSION.apk" "dist/Kadr-$VERSION.apk.sha256" \
-            "dist/Kadr-$VERSION.pkg" "dist/Kadr-macOS-$VERSION.zip" dist/SHA256SUMS
+            "dist/Kadr-$VERSION.pkg" "dist/Kadr-macOS-$VERSION.zip" dist/SHA256SUMS LICENSE

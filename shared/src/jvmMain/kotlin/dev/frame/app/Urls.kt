@@ -15,3 +15,11 @@ fun secure(raw: String): HttpUrl? {
 
 
 internal actual fun validatedUrl(input: String): String? = secure(input)?.toString()
+
+
+internal actual fun resolveStream(base: String, reference: String): String? {
+    val origin = secure(base) ?: return null
+    val target = origin.resolve(reference) ?: return null
+    return target.takeIf { it.isHttps && it.host == origin.host && it.port == origin.port &&
+        it.username.isEmpty() && it.password.isEmpty() }?.toString()
+}

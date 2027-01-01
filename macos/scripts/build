@@ -17,7 +17,7 @@ wait "$intel"
 lipo -create .build/Kadr-arm64 .build/Kadr-x86_64 -output "$app/Contents/MacOS/Kadr"
 swift -module-cache-path .build/modules scripts/icon.swift
 cp .build/Kadr.icns "$app/Contents/Resources/Kadr.icns"
-cp ../shared/web/Guest.html "$app/Contents/Resources/"
+cp ../shared/web/Guest.html ../LICENSE "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$(../scripts/version build)" "$app/Contents/Info.plist"

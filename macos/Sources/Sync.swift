@@ -31,12 +31,14 @@ struct Invite {
     let base: URL
     let state: URL
     let token: String
+    let online: Bool
     init?(_ raw: String, loopback: Bool = false) {
         guard SearchKt.isInvite(raw:raw,allowLoopback:loopback),
               let c = URLComponents(string:raw.trimmingCharacters(in:.whitespacesAndNewlines)),
               let ip = c.host, let port = c.port, let token = c.fragment else { return nil }
         base = URL(string:"http://\(ip):\(port)")!
         self.token = token
+        online = RoomProtocol.shared.onlineAddress(ip:ip)
         state = base.appending(path:"\(token)/state/\(UUID().uuidString)")
     }
 
@@ -44,7 +46,7 @@ struct Invite {
         if RoomProtocol.shared.localVideo(path:src,token:token) {
             return URL(string:base.absoluteString + src)
         }
-        guard let url = URL(string:src), url.scheme == "https", url.user == nil,
+        guard !online, let url = URL(string:src), url.scheme == "https", url.user == nil,
               url.password == nil, url.host != nil else { return nil }
         return url
     }
@@ -140,7 +142,14 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             var lastSuccess = clockTime()
             var disconnected = false
             while !Task.isCancelled {
+                if room.online && LAN.addresses(online:true).isEmpty {
+                    if !disconnected { clear(); filter = ClockFilter(); disconnected = true }
+                    message = "Включите Tailscale для подключения к онлайн-комнате."
+                    try? await Task.sleep(for:.seconds(1))
+                    continue
+                }
                 var request = URLRequest(url:room.state)
+                if room.online { request.timeoutInterval = 4 }
                 request.setValue(String(ready), forHTTPHeaderField:"X-Kadr-Ready")
                 let sent = clockTime()
                 do {

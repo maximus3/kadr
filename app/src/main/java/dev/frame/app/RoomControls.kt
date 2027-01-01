@@ -27,18 +27,20 @@ import kotlinx.coroutines.*
 import java.net.Inet4Address
 import kotlin.math.abs
 
-private fun localAddress(context: Context): String {
+internal fun roomAddress(context: Context, online: Boolean): String {
     val cm = context.getSystemService(ConnectivityManager::class.java)
     // An offline Wi-Fi LAN can coexist with a cellular default route.
     @Suppress("DEPRECATION")
     val networks = listOfNotNull(cm.activeNetwork) + cm.allNetworks
     for (network in networks.distinct()) {
         val caps = cm.getNetworkCapabilities(network) ?: continue
-        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != online) continue
+        if (!online && !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
         val addresses = cm.getLinkProperties(network)?.linkAddresses ?: continue
         addresses.map { it.address }.firstOrNull {
-            it is Inet4Address && (it.isSiteLocalAddress || it.isLinkLocalAddress)
+            it is Inet4Address && if (online) RoomProtocol.onlineAddress(it.hostAddress.orEmpty())
+                else it.isSiteLocalAddress || it.isLinkLocalAddress
         }?.hostAddress?.let { return it }
     }
     error("No LAN")
@@ -52,6 +54,7 @@ internal fun RoomDialog(host: RoomHost?, initial: String, setHost: (RoomHost?) -
     val scope = rememberCoroutineScope()
     var link by remember(initial) { mutableStateOf(initial) }
     var problem by remember { mutableStateOf("") }
+    var online by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var count by remember(host) { mutableIntStateOf(0) }
     LaunchedEffect(host) {
@@ -70,7 +73,13 @@ internal fun RoomDialog(host: RoomHost?, initial: String, setHost: (RoomHost?) -
                     TextButton(dismiss,Modifier.remoteFocus()) { Text("Готово") }
                 }
                 if (host == null) {
-                    Text("Подключитесь к сети ведущего или создайте свою комнату.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FilterChip(!online,{ online = false; problem = "" },{ Text("В одной сети") },
+                            Modifier.remoteFocus(),enabled = !creating)
+                        FilterChip(online,{ online = true; problem = "" },{ Text("Через интернет") },
+                            Modifier.remoteFocus(),enabled = !creating)
+                    }
+                    if (online) Text("Включите Tailscale на обоих устройствах. Дайте гостю доступ к устройству ведущего, затем отправьте ссылку комнаты.")
                     OutlinedTextField(link, { link = it.trim().take(256) }, Modifier.fillMaxWidth(),
                         label = { Text("Ссылка от ведущего") }, maxLines = 3)
                     if (link.isNotEmpty() && !isInvite(link)) Text("Нужна полная ссылка с IP-адресом и кодом после #.")
@@ -84,19 +93,19 @@ internal fun RoomDialog(host: RoomHost?, initial: String, setHost: (RoomHost?) -
                             try {
                                 withContext(Dispatchers.IO) {
                                     val html = context.assets.open("Guest.html").use { it.readBytes() }
-                                    pending = RoomHost(localAddress(context),html)
+                                    pending = RoomHost(roomAddress(context,online),html)
                                 }
                                 setHost(pending)
                                 pending = null
                                 problem = ""
                             } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { problem = "Не удалось создать комнату. Проверьте Wi-Fi или Ethernet." }
+                            catch (_: Exception) { problem = if (online) "Проверьте, что Tailscale подключён и разрешены входящие соединения." else "Не удалось создать комнату. Проверьте Wi-Fi или Ethernet." }
                             finally { pending?.close(); creating = false }
                         }
                     }, Modifier.fillMaxWidth().remoteFocus(), enabled = !creating) { Text("Создать комнату") }
                     if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
                 } else {
-                    Text("Вы ведущий  ·  Гостей в комнате  $count", color = Lime)
+                    Text((if (host.online) "Онлайн" else "Локально") + "  ·  Вы ведущий  ·  Гостей $count", color = Lime)
                     Text(host.link)
                     Button({
                         clipboard.setText(AnnotatedString(host.link))
@@ -105,7 +114,7 @@ internal fun RoomDialog(host: RoomHost?, initial: String, setHost: (RoomHost?) -
                     Text("Отправьте ссылку гостям и включите видео. Комната останется открытой при смене фильма.")
                     OutlinedButton({ setHost(null); dismiss() }, Modifier.fillMaxWidth().remoteFocus()) { Text("Закрыть комнату") }
                 }
-                Text("В доверенной сети гости получают файл или адрес видео по HTTP без шифрования.",
+                Text(if (host?.online ?: online) "Гости могут сохранить видео. Передавайте только разрешённые материалы." else "В доверенной сети гости получают файл или адрес видео по HTTP без шифрования.",
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -180,7 +189,7 @@ internal fun BindRoom(host: RoomHost, player: ExoPlayer, app: Frame, video: Vide
                     abs(player.currentPosition / 1000.0 - position) < 0.45
                 while (stillWaiting() && (host.waiting(revision) || player.playbackState != Player.STATE_READY) && monotonic() < limit) delay(25)
                 if (stillWaiting()) {
-                    state = state.copy(rate=speed,anchor=monotonic()+0.55)
+                    state = state.copy(rate=speed,anchor=monotonic() + (if (host.online) 1.2 else 0.55))
                     host.video = state
                     while (stillWaiting() && monotonic() < state.anchor) delay(10)
                     if (stillWaiting()) player.play()

@@ -5,6 +5,11 @@ apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 def releaseInfo = new Properties()
 rootProject.file('version.properties').withInputStream { releaseInfo.load(it) }
 
+def licenseAssets = tasks.register('licenseAssets', Sync) {
+    from rootProject.file('LICENSE')
+    into layout.buildDirectory.dir('generated/licenseAssets')
+}
+
 android {
     namespace 'dev.frame.app'
     compileSdk 35
@@ -23,6 +28,7 @@ android {
         }
     }
     sourceSets.main.assets.srcDir '../shared/web'
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/licenseAssets')
     buildFeatures { compose true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -30,6 +36,8 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
 }
+tasks.named('preBuild').configure { dependsOn licenseAssets }
+
 dependencies {
     implementation project(":shared")
     implementation 'androidx.activity:activity-compose:1.9.3'

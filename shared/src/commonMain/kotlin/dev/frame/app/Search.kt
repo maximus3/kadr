@@ -7,13 +7,13 @@ private val partialRoom = Regex("""(?i)(?:\d{1,3}\.){3}\d{1,3}:\d+|/#?[0-9a-f]{8
 private val domain = Regex("""(?i)(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/\S*)?""")
 private val videoExtensions = setOf("mp4","m4v","mov","mkv","webm","avi","ts","flv","wmv","3gp","m3u8")
 
-// Accept only the LAN invitation format emitted by the host. A room token
+// Accept only the LAN or overlay invitation format emitted by the host. A room token
 // must never be embedded in a search request, even in a partial paste.
 fun isInvite(raw: String, allowLoopback: Boolean = false): Boolean {
     val (ip, port) = room.matchEntire(raw.trim())?.destructured ?: return false
     val bytes = ip.split('.').map { it.toInt() }
     if (bytes.any { it > 255 } || bytes.joinToString(".") != ip || port.toInt() !in 1..65535) return false
-    return bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
+    return RoomProtocol.onlineAddress(ip) || bytes[0] == 10 || bytes[0] == 192 && bytes[1] == 168 ||
         bytes[0] == 169 && bytes[1] == 254 || bytes[0] == 172 && bytes[1] in 16..31 ||
         allowLoopback && ip == "127.0.0.1"
 }
