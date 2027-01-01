@@ -214,7 +214,7 @@ final class RoomServer: @unchecked Sendable {
             let state: [String:Any] = ["src":src, "title":video.title, "rate":video.rate,
                 "time":video.seconds + max(0, now - video.sampled) * video.rate,
                 "position":video.seconds, "anchor":video.sampled, "revision":video.revision,
-                "preparing":video.preparing, "speed":video.speed, "received":received, "sent":clockTime()]
+                "online":online, "preparing":video.preparing, "speed":video.speed, "received":received, "sent":clockTime()]
             reply("200 OK", "application/json", (try? JSONSerialization.data(withJSONObject: state)) ?? Data())
             return
         }

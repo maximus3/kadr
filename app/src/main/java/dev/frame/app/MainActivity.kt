@@ -335,7 +335,14 @@ class MainActivity : ComponentActivity() {
             confirmButton = { TextButton({ opening?.cancel() }, Modifier.remoteFocus()) { Text("Отмена") } })
         if (writing) AlertDialog(onDismissRequest = {}, title = { Text("Сохраняем копию") },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = Panel) }, confirmButton = {})
-        if (mirrorDialog) Settings(app, { mirrorDialog = false }) {
+        var checkUpdate by rememberSaveable { mutableStateOf(false) }
+        UpdatePrompt(checkUpdate, foreground && playing == null && guest == null && host == null &&
+            !mirrorDialog && !resolving && !writing && roomDialog == null && draft == null &&
+            film == null && website == null) { checkUpdate = false }
+        if (mirrorDialog) Settings(app, { mirrorDialog = false }, {
+            if (host != null) notice("Для обновления сначала закройте комнату")
+            else { mirrorDialog = false; checkUpdate = true }
+        }) {
             mirrorDialog = false
             website = app.site + "/"
         }
@@ -355,7 +362,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
+fun Settings(app: Frame, dismiss: () -> Unit, update: () -> Unit, login: () -> Unit) {
     var address by remember { mutableStateOf(app.site) }
     var clear by remember { mutableStateOf(false) }
     val valid = origin(address)
@@ -380,6 +387,7 @@ fun Settings(app: Frame, dismiss: () -> Unit, login: () -> Unit) {
                     Text("Автопереход к следующей серии", Modifier.weight(1f).padding(end = 12.dp))
                     Switch(app.autoplay, app::enableAutoplay, Modifier.remoteFocus())
                 }
+                OutlinedButton(update, Modifier.remoteFocus()) { Text("Проверить обновления · ${installedVersion(app)}") }
                 SyncSetting(app)
                 HorizontalDivider()
                 Text("Сайт HDRezka", fontWeight = FontWeight.Bold)

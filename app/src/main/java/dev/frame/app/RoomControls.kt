@@ -189,7 +189,7 @@ internal fun BindRoom(host: RoomHost, player: ExoPlayer, app: Frame, video: Vide
                     abs(player.currentPosition / 1000.0 - position) < 0.45
                 while (stillWaiting() && (host.waiting(revision) || player.playbackState != Player.STATE_READY) && monotonic() < limit) delay(25)
                 if (stillWaiting()) {
-                    state = state.copy(rate=speed,anchor=monotonic() + (if (host.online) 1.2 else 0.55))
+                    state = state.copy(rate=speed,anchor=monotonic() + (if (host.online) 1.2 else 0.35))
                     host.video = state
                     while (stillWaiting() && monotonic() < state.anchor) delay(10)
                     if (stillWaiting()) player.play()

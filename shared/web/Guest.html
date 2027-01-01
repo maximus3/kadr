@@ -40,6 +40,18 @@ const token = location.hash.slice(1)
 const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n,i) =>
   ([4,6,8,10].includes(i)?'-':'') + n.toString(16).padStart(2,'0')).join('')
 let src = '', live = null, needsClick = false, sound = false, offline = false
+const samples = []
+let scheduled
+function localAnchor(state,start,end){
+  const delay = end-start-1000*(state.sent-state.received)
+  const offset = (start+end-1000*(state.received+state.sent))/2
+  if(delay >= -1 && delay < 1000){
+    samples.push({delay,offset})
+    if(samples.length>40) samples.shift()
+  }
+  const best = [...samples].sort((a,b)=>a.delay-b.delay).slice(0,5).map(s=>s.offset).sort((a,b)=>a-b)
+  return 1000*state.anchor + (best[Math.floor(best.length/2)] ?? offset)
+}
 function updateButton(){
   $('#join').hidden = !needsClick || offline || !src || !live?.rate
   $('#sound').textContent = needsClick ? 'Продолжить просмотр' : sound ? 'Выключить звук' : 'Включить звук'
@@ -60,13 +72,18 @@ function follow(){
   const rate = elapsed < 0 || live.preparing ? 0 : live.rate
   const target = live.position + Math.max(0,elapsed)*rate
   const delta = target-v.currentTime
-  if(!v.seeking && Math.abs(delta) > (rate ? 0.35 : 0.1)) v.currentTime = Math.max(0, target)
+  const gap = Math.abs(delta)
+  const seek = rate ? (live.online ? 0.55 : 0.18)*rate : 0.025
+  if(!v.seeking && gap > seek) v.currentTime = Math.max(0, target)
   if(!rate){
     if(!v.paused) v.pause()
     needsClick = false
     statusText.textContent = 'Ведущий поставил на паузу'
   }else{
-    const speed = rate * (Math.abs(delta) > 0.04 ? 1 + Math.sign(delta)*0.045 : 1)
+    const limit = live.online ? 0.02 : 0.04
+    const adjust = !v.seeking && gap > (live.online ? 0.06 : 0.012)*rate
+      ? Math.max(-limit,Math.min(limit,delta/rate)) : 0
+    const speed = rate * (1+adjust)
     if(v.playbackRate !== speed) v.playbackRate=speed
     if(v.paused && !needsClick) v.play().catch(e=>{
       if(e.name==='NotAllowedError'){needsClick=true;updateButton()}
@@ -95,7 +112,10 @@ async function poll(){
       msg.textContent='Ведущий выбирает видео'
       statusText.textContent='Вы в комнате'
     }else{
-      live = {...state, at:(performance.now()+start)/2 + 1000*(state.anchor-(state.received+state.sent)/2)}
+      const end = performance.now()
+      live = {...state, at:localAnchor(state,start,end)}
+      clearTimeout(scheduled)
+      if(state.rate && live.at>end) scheduled=setTimeout(follow,Math.ceil(live.at-end))
       $('#title').textContent=state.title
       if(src!==state.src){
         src=state.src;needsClick=false;v.muted=!sound;v.src=src;v.load()
@@ -110,7 +130,7 @@ async function poll(){
     msg.textContent='Связь прервалась или ведущий закрыл комнату'
     statusText.textContent='Пробуем подключиться снова…'
   } finally {clearTimeout(timeout)}
-  setTimeout(poll,offline?1500:180)
+  setTimeout(poll,offline?1500:live?.online?180:100)
 }
 setInterval(follow,50)
 v.onloadedmetadata=follow

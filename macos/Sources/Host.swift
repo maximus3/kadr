@@ -146,10 +146,10 @@ import Combine
                     try await Task.sleep(for:.milliseconds(20))
                 }
                 try Task.checkCancellation()
-                let start = clockTime() + (native > 0 ? (online ? 1.2 : 0.65) : 0.08)
+                let start = clockTime() + (native > 0 || viewers > 0 ? (online ? 1.2 : 0.35) : 0.08)
                 preparing = false
-                player.start(at:destination, rate:speed, clock:start)
                 broadcast(position:destination,rate:speed,anchor:start)
+                try await player.startTogether(at:destination, rate:speed, clock:start)
             } catch {
                 if Task.isCancelled { return }
                 problem = error.localizedDescription

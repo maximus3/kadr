@@ -111,9 +111,19 @@ struct Preferences:View {
     @EnvironmentObject var model:Model
     @ObservedObject var site:Site
     @ObservedObject var queue:Transfers
+    @ObservedObject var updates: Updates
     @State private var address = ""
     var body:some View {
         VStack(alignment:.leading,spacing:18){
+            HStack {
+                Text("Кадр " + updates.current).font(.title2.bold())
+                Spacer()
+                Secondary("Проверить обновления","arrow.triangle.2.circlepath") {
+                    if model.host.active { model.error = "Для обновления сначала закройте комнату." }
+                    else { updates.check(manual:true) }
+                }
+            }
+            Divider()
             Text("Сайт и аккаунт").font(.title2.bold())
             HStack {
                 TextField("https://rezka.fi",text:$address).textFieldStyle(.roundedBorder)

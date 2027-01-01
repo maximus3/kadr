@@ -24,7 +24,7 @@ import Foundation
         guest.connect(Invite(host.link,loopback:true)!)
         try await wait { host.viewers > 0 }
         host.open(URL(fileURLWithPath:".build/sample.mp4"),title:"Тест")
-        func measure(_ label:String, for guest:Follower) async throws {
+        func measure(_ label:String, for guest:Follower, peak:Double = 100) async throws {
             try await wait { !host.preparing && guest.drift != nil && host.player.rate>0 && guest.player.rate>0 }
             var diffs = [Double]()
             for _ in 0..<50 {
@@ -32,7 +32,7 @@ import Foundation
                 try await Task.sleep(for:.milliseconds(40))
             }
             print(label, "median ms",diffs.sorted()[25],"max ms",diffs.max()!)
-            if diffs.sorted()[25] > 30 || diffs.max()! > 100 { throw Failure("Drift") }
+            if diffs.sorted()[25] > 30 || diffs.max()! > peak { throw Failure("Drift") }
         }
         try await measure("Start", for:guest)
         host.toggle()
@@ -63,7 +63,16 @@ import Foundation
         observation.cancel()
         print("Guest rejoined without restarting host")
         host.changeSpeed(1.5)
-        try await measure("Speed", for:rejoined)
+        try await measure("Speed", for:rejoined, peak:30)
+        host.changeSpeed(0.75)
+        try await measure("Slow", for:rejoined, peak:30)
+        host.changeSpeed(1.5)
+        try await wait { !host.preparing }
+        host.toggle()
+        try await Task.sleep(for:.milliseconds(800))
+        precondition(host.player.rate == 0 && rejoined.player.rate == 0)
+        host.toggle()
+        try await measure("Speed after pause", for:rejoined, peak:30)
         host.closeRoom()
         try await wait { rejoined.player.currentItem == nil }
         rejoined.stop()

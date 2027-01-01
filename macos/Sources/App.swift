@@ -41,7 +41,12 @@ struct Secondary:View {
 struct Root:View {
     @EnvironmentObject var model:Model
     @ObservedObject var host:Host
+    @StateObject private var updates = Updates()
     @State private var address = ""
+    private var updateAllowed: Bool {
+        model.playing == nil && model.guest == nil && !host.active && !model.roomSheet &&
+        !model.direct && model.film == nil && model.web == nil && model.loading.isEmpty && model.error.isEmpty
+    }
     var body:some View {
         ZStack {
             ink.ignoresSafeArea()
@@ -60,7 +65,7 @@ struct Root:View {
                             case .room: RoomPanel(host:host)
                             case .history: History()
                             case .library: LibraryView(queue:model.transfers)
-                            case .settings: Preferences(site:model.site,queue:model.transfers)
+                            case .settings: Preferences(site:model.site,queue:model.transfers,updates:updates)
                             default: CatalogView().id(model.page.rawValue+String(model.revision))
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(28)
@@ -72,6 +77,10 @@ struct Root:View {
                 }
             }
         }.foregroundStyle(.white)
+        .task { updates.check(manual:false) }
+        .sheet(isPresented:Binding(get:{updates.presented && updateAllowed},set:{updates.presented = $0})) {
+            UpdatePanel(updates:updates)
+        }
         .sheet(isPresented:$model.roomSheet) { RoomPanel(host:host).frame(width:610).padding() }
         .sheet(isPresented:$model.direct) {
             VStack(alignment:.leading,spacing:16) {

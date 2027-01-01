@@ -118,6 +118,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
     LaunchedEffect(player,resumed) {
         if (!resumed) return@LaunchedEffect
         val client = RoomClient(link)
+        val drift = RoomDrift(client.online)
         var clock = Offset()
         var lastOk = monotonic()
         var lastNetworkCheck = Double.NEGATIVE_INFINITY
@@ -148,11 +149,13 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                 if (rate !in 0.0..3.0 || position !in 0.0..1e8 || (src.isNotEmpty() && kotlin.math.abs(now-anchor)>86400)) throw IOException()
                 val target = ((position + maxOf(0.0, now-anchor)*rate)*1000).toLong()
                 if (src.isEmpty()) {
+                    drift.reset()
                     if (source.isNotEmpty()) { scheduled?.cancel(); player.stop(); player.clearMediaItems() }
                     notice = "Ведущий выбирает видео"
                     source = ""
                     ready = -1
                 } else if (src != source || rev != revision) {
+                    drift.reset()
                     scheduled?.cancel()
                     player.pause()
                     if (src != source) {
@@ -179,6 +182,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                 } else if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) {
                     ready = rev
                     if (rate == 0.0 || state.getBoolean("preparing")) {
+                        drift.reset()
                         scheduled?.cancel()
                         player.pause()
                         if (kotlin.math.abs(player.currentPosition-target)>80 && now-lastSeek>0.5) {
@@ -189,17 +193,19 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                     } else {
                         notice = ""
                         val delta = target-player.currentPosition
+                        val confirmed = drift.confirmed(delta/1000.0, rate)
+                        val step = if (client.online) 0.02 else 0.04
                         val correction = when {
-                            kotlin.math.abs(delta)>180 && now-lastSeek>1 -> {
+                            !confirmed -> 0.0
+                            kotlin.math.abs(delta) > (if (client.online) 550 else 180) * rate && now-lastSeek>1 -> {
                                 player.seekTo(target)
                                 lastSeek = now
-                                0f
+                                drift.reset()
+                                0.0
                             }
-                            delta>20 -> 0.025f
-                            delta< -20 -> -0.025f
-                            else -> 0f
+                            else -> (delta / (1000.0 * rate)).coerceIn(-step, step)
                         }
-                        val speed = (rate.toFloat()+correction).coerceIn(0.1f,3f)
+                        val speed = (rate * (1 + correction)).toFloat().coerceIn(0.1f,3f)
                         if (player.playbackParameters.speed != speed) player.setPlaybackSpeed(speed)
                         if (!player.playWhenReady && scheduled?.isActive != true) {
                             scheduled = launch {
@@ -211,6 +217,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
+                drift.reset()
                 if (monotonic()-lastOk>5) {
                     scheduled?.cancel()
                     player.pause()

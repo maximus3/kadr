@@ -167,7 +167,7 @@ internal class RoomHost(ip: String, private val html: ByteArray, loopback: Boole
                 .put("title",current.title).put("rate",current.rate).put("speed",current.speed)
                 .put("time",current.position + maxOf(0.0, received-current.anchor)*current.rate)
                 .put("position",current.position).put("anchor",current.anchor).put("revision",current.revision)
-                .put("preparing",current.preparing).put("received",received).put("sent",monotonic())
+                .put("online",online).put("preparing",current.preparing).put("received",received).put("sent",monotonic())
             return body("application/json",state.toString().toByteArray())
         }
         val range = request.field("Range")
