@@ -24,7 +24,7 @@ import Foundation
         guest.connect(Invite(host.link,loopback:true)!)
         try await wait { host.viewers > 0 }
         host.open(URL(fileURLWithPath:".build/sample.mp4"),title:"Тест")
-        func measure(_ label:String) async throws {
+        func measure(_ label:String, for guest:Follower) async throws {
             try await wait { !host.preparing && guest.drift != nil && host.player.rate>0 && guest.player.rate>0 }
             var diffs = [Double]()
             for _ in 0..<50 {
@@ -34,7 +34,7 @@ import Foundation
             print(label, "median ms",diffs.sorted()[25],"max ms",diffs.max()!)
             if diffs.sorted()[25] > 30 || diffs.max()! > 100 { throw Failure("Drift") }
         }
-        try await measure("Start")
+        try await measure("Start", for:guest)
         host.toggle()
         try await Task.sleep(for:.milliseconds(700))
         print("Pause",host.time,guest.player.position)
@@ -43,14 +43,30 @@ import Foundation
         try await Task.sleep(for:.milliseconds(450))
         precondition(abs(guest.player.position - 12.345) < 0.03)
         host.toggle()
-        try await measure("Resume")
+        try await measure("Resume", for:guest)
         host.seek(2.4)
-        try await measure("Seek")
-        host.changeSpeed(1.5)
-        try await measure("Speed")
-        host.closeRoom()
-        try await wait { guest.player.currentItem == nil }
+        try await measure("Seek", for:guest)
+        // Simulate a stall and then a guest leaving and rejoining mid-film.
+        var restarts = 0
+        let observation = host.$preparing.sink { if $0 { restarts += 1 } }
+        host.player.pause()
+        try await wait { host.buffering && guest.player.rate == 0 }
+        try await wait { host.player.rate > 0 && !host.buffering }
+        try await measure("Stall recovery", for:guest)
         guest.stop()
+        try await wait { host.viewers == 0 }
+        let rejoined = Follower()
+        rejoined.player.isMuted = true
+        rejoined.connect(Invite(host.link,loopback:true)!)
+        try await wait { rejoined.drift != nil && abs(host.player.position - rejoined.player.position) < 0.03 }
+        precondition(restarts == 0)
+        observation.cancel()
+        print("Guest rejoined without restarting host")
+        host.changeSpeed(1.5)
+        try await measure("Speed", for:rejoined)
+        host.closeRoom()
+        try await wait { rejoined.player.currentItem == nil }
+        rejoined.stop()
         host.unload()
         print("Two-player test passed")
     }

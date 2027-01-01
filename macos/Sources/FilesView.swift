@@ -65,8 +65,22 @@ struct LibraryView:View {
                 HStack {
                     VStack(alignment:.leading) {
                         Text(job.movie.name).fontWeight(.semibold)
-                        Text(job.error ?? (job.paused ? "Пауза" : queue.fractions[job.id] != nil ? "Скачивается" : "В очереди")).foregroundStyle(muted)
-                        if let n=queue.fractions[job.id]{ProgressView(value:n>0 ? n : nil)}
+                        let active = queue.active.contains(job.id) && !job.paused && job.error == nil
+                        let progress = queue.stats[job.id]
+                        Text(job.error ?? (job.paused ? "Пауза" : !active ? "В очереди" :
+                            progress == nil ? "Получаем ссылку…" :
+                            progress?.converting == true ? "HLS · Сохраняем MP4" : "Скачивается"))
+                            .foregroundStyle(job.error == nil ? muted : .orange)
+                        if let progress {
+                            if let fraction = progress.fraction {
+                                ProgressView(value:fraction).tint(lime).padding(.vertical,4)
+                            } else if active {
+                                ProgressView().progressViewStyle(.linear).tint(lime).padding(.vertical,4)
+                            }
+                            Text(progress.summary(active:active)).monospacedDigit()
+                                .font(.callout).foregroundStyle(active ? lime : muted)
+                                .textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                        }
                     }
                     Spacer()
                     Button(job.error != nil ? "Повторить" : job.paused ? "Продолжить" : "Пауза"){queue.toggle(job.id)}

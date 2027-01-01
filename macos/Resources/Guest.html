@@ -9,7 +9,7 @@ b{font-size:22px;letter-spacing:-.7px}b:before{content:"К";display:inline-block
 #title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 section{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden;background:radial-gradient(ellipse at bottom,#173c38,#14191e 70%)}
 video{width:100%;height:100%;object-fit:contain;position:absolute;pointer-events:none}
-#message{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;line-height:1.55;font-size:20px;pointer-events:none}
+#join{position:absolute;left:50%;top:65%;transform:translate(-50%,-50%);background:#cbf962;color:#101514;font-weight:600;box-shadow:0 6px 26px #0006}#message{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;line-height:1.55;font-size:20px;pointer-events:none}
 button{color:white;background:#242a33;border:0;border-radius:20px;padding:11px 18px;font:inherit;cursor:pointer}
 button:hover{filter:brightness(1.13)}#sound{background:#cbf962;color:#0d1014;font-weight:600}
 #status{color:#a4adbb;flex:1;font-size:14px}#status:before{content:"●";color:#cbf962;margin-right:8px}
@@ -17,7 +17,7 @@ button:hover{filter:brightness(1.13)}#sound{background:#cbf962;color:#0d1014;fon
 @media(max-width:650px){footer{flex-wrap:wrap}#status{flex-basis:100%}button{font-size:14px}}
 </style>
 <main><header><b>Кадр</b><span id="title"></span><span id="clock"></span></header>
-<section><video muted playsinline disablepictureinpicture disableremoteplayback></video><div id="message">Подключаемся к комнате…</div></section>
+<section><video preload="auto" muted playsinline disablepictureinpicture disableremoteplayback></video><div id="message">Подключаемся к комнате…</div><button id="join" hidden>▶ Начать просмотр</button></section>
 <footer><span id="status">Совместный просмотр</span><button id="sound">Включить звук</button><button id="full">На весь экран</button></footer></main>
 <script>
 const $ = s => document.querySelector(s), v = $('video'), msg = $('#message'), statusText = $('#status')
@@ -26,6 +26,7 @@ const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n,i) =>
   ([4,6,8,10].includes(i)?'-':'') + n.toString(16).padStart(2,'0')).join('')
 let src = '', live = null, needsClick = false, sound = false, offline = false
 function updateButton(){
+  $('#join').hidden = !needsClick || offline || !src || !live?.rate
   $('#sound').textContent = needsClick ? 'Продолжить просмотр' : sound ? 'Выключить звук' : 'Включить звук'
 }
 function follow(){
@@ -34,7 +35,11 @@ function follow(){
     msg.textContent='Не удалось открыть источник. Попробуйте Safari или попросите ведущего выбрать MP4.'
     return
   }
-  if(v.readyState < 1){msg.textContent='Загружаем видео…';return}
+  if(v.readyState < 1){
+    msg.textContent=needsClick?'Нажмите, чтобы открыть видео':'Загружаем видео…'
+    updateButton()
+    return
+  }
   msg.textContent = ''
   const rate = live.rate
   const target = live.time + (performance.now()-live.at)*rate/1000
@@ -56,7 +61,7 @@ function follow(){
   updateButton()
 }
 function clear(){
-  live=null;src='';v.pause();v.removeAttribute('src');v.load()
+  live=null;src='';needsClick=false;updateButton();v.pause();v.removeAttribute('src');v.load()
   $('#title').textContent='';$('#clock').textContent=''
 }
 async function poll(){
@@ -78,6 +83,9 @@ async function poll(){
       $('#title').textContent=state.title
       if(src!==state.src){
         src=state.src;needsClick=false;v.muted=!sound;v.src=src;v.load()
+        if(state.rate) v.play().catch(e=>{
+          if(src===state.src && e.name==='NotAllowedError'){needsClick=true;updateButton()}
+        })
       }
       follow()
     }
@@ -94,8 +102,13 @@ $('#sound').onclick=()=>{
   v.muted=!sound;needsClick=false;updateButton()
   if(live?.rate && !offline) v.play().catch(()=>{needsClick=true;updateButton()})
 }
+$('#join').onclick=()=>{
+  sound=true;v.muted=false;needsClick=false;updateButton()
+  if(v.networkState===3) v.load()
+  v.play().then(follow).catch(()=>{needsClick=true;updateButton()})
+}
 $('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('main').requestFullscreen()
 $('section').ondblclick=$('#full').onclick
 if(/^[a-f0-9-]{36}$/i.test(token)) poll()
-else msg.textContent='Откройте полную ссылку от ведущего'
+else msg.textContent='Откройте полную ссылку от ведущего, включая # и код после него'
 </script></html>

@@ -10,10 +10,12 @@ import Combine
     @Published var speed = 1.0
     @Published var playing = false
     @Published var preparing = false
+    @Published var buffering = false
     @Published var problem = ""
     @Published var title = ""
     @Published var active = false
     private var room: RoomServer?
+    private var resumedBuffer = false
     private var native = 0
     private var acknowledged = -1
     private var revision = 0
@@ -55,11 +57,8 @@ import Combine
         }, readiness:{ [weak self, weak server] count, revision in
             Task { @MainActor in
                 guard let self, self.room === server else { return }
-                let joined = count > self.native
                 self.native = count
                 self.acknowledged = revision
-                // A late join gets a fresh common start, even in the middle of a film.
-                if joined && self.playing && !self.preparing { self.command(self.player.position, play:true) }
             }
         })
     }
@@ -79,10 +78,12 @@ import Combine
         self.title = title
         self.url = url
         let item = AVPlayerItem(url:url)
+        item.preferredForwardBufferDuration = 20
         player.replaceCurrentItem(with:item)
         end = NotificationCenter.default.publisher(for:AVPlayerItem.didPlayToEndTimeNotification,object:item)
             .receive(on:DispatchQueue.main).sink { [weak self, weak item] _ in
                 guard let self, let item, self.player.currentItem === item else { return }
+                self.buffering = false
                 self.playing = false
                 self.time = self.player.length
                 self.broadcast(position:self.time,rate:0)
@@ -92,6 +93,7 @@ import Combine
     }
 
     func unload() {
+        buffering = false
         preparation?.cancel()
         end = nil
         player.pause()
@@ -120,6 +122,7 @@ import Combine
 
     private func command(_ target: Double, play: Bool) {
         guard url != nil else { return }
+        buffering = false
         preparation?.cancel()
         player.pause()
         revision += 1
@@ -164,10 +167,20 @@ import Combine
             problem = "Видео недоступно. Попробуйте другой источник."
             playing = false
             broadcast(position:time,rate:0)
-        } else if player.rate == 0 && duration - time > 0.25 && sampled-timeline.sampled > 0.5 {
-            command(time,play:true)
-        } else if player.rate != 0 {
+        } else if player.timeControlStatus == .playing && player.rate > 0 {
+            if buffering { buffering = false }
             broadcast(position:time,rate:speed,anchor:sampled)
+        } else if !buffering && (duration == 0 || duration - time > 0.1) {
+            // Notify guests immediately, even for stalls shorter than a second.
+            buffering = true
+            resumedBuffer = false
+            broadcast(position:time,rate:0)
+        } else if buffering && !resumedBuffer && sampled - timeline.sampled >= 0.25 {
+            // Resume the current item in place. A seek here discards buffered data
+            // and would tell every guest to seek and preroll again as well.
+            resumedBuffer = true
+            player.automaticallyWaitsToMinimizeStalling = true
+            player.rate = Float(speed)
         }
     }
 }

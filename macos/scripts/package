@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+work=$(mktemp -d .build/installer.XXXXXX)
+app="dist/$version/Кадр.app"
+output="dist/Kadr-$version.pkg"
+codesign --verify --strict "$app"
+mkdir -p "$work/root"
+ditto "$app" "$work/root/Кадр.app"
+pkgbuild --analyze --root "$work/root" "$work/Components.plist"
+plutil -replace 0.BundleIsRelocatable -bool NO "$work/Components.plist"
+pkgbuild --root "$work/root" --component-plist "$work/Components.plist" --identifier dev.frame.kadr.mac.pkg --version "$version" --install-location /Applications "$work/Kadr.pkg"
+cat > "$work/Distribution" <<XML
+<installer-gui-script minSpecVersion="2">
+  <title>Кадр $version</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <allowed-os-versions><os-version min="14.0"/></allowed-os-versions>
+  <choices-outline><line choice="kadr"/></choices-outline>
+  <choice id="kadr" visible="false"><pkg-ref id="dev.frame.kadr.mac.pkg"/></choice>
+  <pkg-ref id="dev.frame.kadr.mac.pkg" version="$version" onConclusion="none">Kadr.pkg</pkg-ref>
+</installer-gui-script>
+XML
+productbuild --distribution "$work/Distribution" --package-path "$work" "$output"
+pkgutil --expand-full "$output" "$work/check"
+codesign --verify --strict "$work/check/Kadr.pkg/Payload/Кадр.app"
+cmp "$work/check/Kadr.pkg/Payload/Кадр.app/Contents/MacOS/Kadr" "$app/Contents/MacOS/Kadr"
+shasum -a 256 "$output"

@@ -93,7 +93,10 @@ extension AVPlayer {
 
     @MainActor func start(at position: Double, rate: Double, clock: Double) {
         automaticallyWaitsToMinimizeStalling = false
-        setRate(Float(rate), time:mediaTime(position), atHostTime:mediaTime(clock))
+        // Exact seeking and preroll already put the player on the requested frame.
+        // Preserve the primed audio pipeline when only the start clock changes.
+        let itemTime = abs(self.position - position) < 0.001 ? CMTime.invalid : mediaTime(position)
+        setRate(Float(rate), time:itemTime, atHostTime:mediaTime(clock))
     }
 }
 
@@ -125,6 +128,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var running = false
     private var checkAfter = 0.0
     private var bias = 0.0
+    private var correctionLead = 0.0
+    private var previousError = 0.0
     private var lastTrim = 0.0
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -137,7 +142,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func connect(_ room: Invite) {
         player.automaticallyWaitsToMinimizeStalling = false
         polling = Task {
-            var failures = 0
+            var lastSuccess = clockTime()
+            var disconnected = false
             while !Task.isCancelled {
                 var request = URLRequest(url:room.state)
                 request.setValue(String(ready), forHTTPHeaderField:"X-Kadr-Ready")
@@ -156,20 +162,21 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
                           (0...1e8).contains(state.position), abs(state.anchor-state.sent)<86400 || state.src.isEmpty else {
                         throw Failure("Некорректная позиция.")
                     }
-                    failures = 0
+                    lastSuccess = received
+                    disconnected = false
                     filter.record(sent, state.received, state.sent, received)
                     ping = Int(filter.roundTrip*1000)
                     if filter.warmed { follow(state, room:room) }
                 } catch {
                     if Task.isCancelled { return }
-                    failures += 1
-                    if failures >= 2 {
+                    if !disconnected && clockTime() - lastSuccess >= 5 {
+                        disconnected = true
                         clear()
                         filter = ClockFilter()
                         message = "Комната закрыта или пропала связь. Подключаемся…"
                     }
                 }
-                try? await Task.sleep(for:.milliseconds(failures > 1 ? 900 : filter.warmed ? 100 : 30))
+                try? await Task.sleep(for:.milliseconds(disconnected ? 900 : filter.warmed ? 100 : 30))
             }
         }
     }
@@ -187,7 +194,11 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         if source != s.src || revision != s.revision {
             preparation?.cancel()
             player.pause()
-            if source != s.src { player.replaceCurrentItem(with:AVPlayerItem(url:url)) }
+            if source != s.src {
+                let item = AVPlayerItem(url:url)
+                item.preferredForwardBufferDuration = 20
+                player.replaceCurrentItem(with:item)
+            }
             source = s.src
             title = s.title
             revision = s.revision
@@ -210,13 +221,16 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         guard ready == s.revision else { return }
         if s.preparing { return }
         if s.rate == 0 {
-            player.pause()
+            if running { player.pause() }
             running = false
+            drift = nil
             message = "Пауза"
             return
         }
         if !running {
             running = true
+            previousError = 0
+            correctionLead = 0
             lastTrim = trim
             bias = 0
             let start = max(deadline, now + 0.055)
@@ -226,13 +240,34 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             return
         }
         guard now >= checkAfter else { return }
+        if player.currentItem?.isPlaybackBufferEmpty == true {
+            message = "Буферизация…"
+            drift = nil
+            if !player.automaticallyWaitsToMinimizeStalling {
+                player.automaticallyWaitsToMinimizeStalling = true
+                player.rate = Float(s.rate)
+            }
+            return
+        }
         let error = target - player.position
         drift = Int((error * 1000).rounded())
+        // Do not jump on one delayed network response or a transient frame
+        // timestamp. Two consecutive samples must agree on the direction.
+        let persistent = abs(previousError) > 0.009 && previousError.sign == error.sign
+        previousError = error
         bias = 0.7*bias + 0.3*error
         message = "Ведущий управляет просмотром"
-        if abs(bias) > 0.012 || abs(error) > 0.09 || player.rate == 0 || lastTrim != trim {
+        if (persistent && abs(error) > 0.009 && abs(bias) > 0.012) || abs(error) > 0.25 || player.rate == 0 || lastTrim != trim {
             lastTrim = trim
-            player.start(at:target + 0.08*s.rate, rate:s.rate, clock:now + 0.08)
+            // Rate changes can leave a repeatable audio-pipeline delay. Learn
+            // only the persistent residual, never a seek or network outage.
+            if abs(error) < 0.09 && s.rate != 1 && player.rate > 0 {
+                correctionLead = min(0.055, max(-0.055,correctionLead + 0.8*error))
+            } else {
+                correctionLead = 0
+            }
+            player.start(at:max(0,target + correctionLead), rate:s.rate, clock:now)
+            previousError = 0
             checkAfter = now + 0.6
             bias = 0
         }

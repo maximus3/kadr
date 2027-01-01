@@ -13,7 +13,9 @@ struct Job: Identifiable,Codable {
 @MainActor final class Transfers: ObservableObject {
     @Published var jobs = load([Job].self,"jobs") ?? [] { didSet { save(jobs,"jobs") } }
     @Published var files = load([Movie].self,"files") ?? [] { didSet { save(files,"files") } }
-    @Published var fractions = [String:Double]()
+    @Published var stats = [String:TransferStats]()
+    @Published var active = Set<String>()
+    private var converting = [String:URL]()
     @Published var unmetered = UserDefaults.standard.bool(forKey:"unmetered") {
         didSet { UserDefaults.standard.set(unmetered,forKey:"unmetered"); schedule() }
     }
@@ -38,7 +40,15 @@ struct Job: Identifiable,Codable {
         monitor.start(queue:DispatchQueue(label:"dev.frame.paths"))
         tick = Timer.publish(every:0.6,on:.main,in:.common).autoconnect().sink { [weak self] _ in
             guard let self else { return }
-            for (id,task) in self.downloads { self.fractions[id] = task.progress.fractionCompleted }
+            let now = ProcessInfo.processInfo.systemUptime
+            for (id,task) in self.downloads where task.state == .running {
+                self.stats[id,default:TransferStats()].record(task.countOfBytesReceived,
+                    expected:task.countOfBytesExpectedToReceive, now:now)
+            }
+            for (id,url) in self.converting {
+                let bytes = (try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+                self.stats[id,default:TransferStats(converting:true)].record(Int64(bytes),expected:-1,now:now)
+            }
         }
     }
 
@@ -56,6 +66,7 @@ struct Job: Identifiable,Codable {
     }
     func remove(_ id:String) {
         jobs.removeAll{$0.id==id}
+        stats[id] = nil
         resumeData[id] = nil
         schedule()
     }
@@ -71,12 +82,14 @@ struct Job: Identifiable,Codable {
         }
         for job in eligible where running.count<2 && running[job.id]==nil {
             let id = job.id
-            fractions[id] = 0
+            active.insert(id)
             running[id] = Task {
                 defer {
                     running[id] = nil
                     downloads[id] = nil
-                    fractions[id] = nil
+                    converting[id] = nil
+                    active.remove(id)
+                    if !jobs.contains(where:{$0.id==id}) || stats[id]?.converting == true { stats[id] = nil }
                     schedule()
                 }
                 do {
@@ -87,7 +100,11 @@ struct Job: Identifiable,Codable {
                     let clean = movie.name.components(separatedBy:CharacterSet(charactersIn:"/:\n")).joined(separator:" ").prefix(65)
                     let ext = url.videoFile ? url.pathExtension : "mp4"
                     let output = folder.appendingPathComponent("\(clean) · \(UUID().uuidString.prefix(6)).\(ext)")
-                    if url.isPlaylist { try await transcode(url,to:output) }
+                    if url.isPlaylist {
+                        converting[id] = output
+                        stats[id] = TransferStats(converting:true)
+                        try await transcode(url,to:output)
+                    }
                     else { try await download(id,url,output) }
                     movie.url = output
                     files.insert(movie,at:0)
@@ -111,6 +128,7 @@ struct Job: Identifiable,Codable {
             }
             let task = resumeData.removeValue(forKey:id).map {session.downloadTask(withResumeData:$0,completionHandler:finish)}
                 ?? session.downloadTask(with:url,completionHandler:finish)
+            stats[id] = TransferStats()
             downloads[id] = task
             task.resume()
         }

@@ -63,6 +63,7 @@ struct Cinema: View {
             Surface(player:player).allowsHitTesting(false)
             Color.clear.contentShape(Rectangle()).onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
                 .onTapGesture { if guest==nil { host.toggle() }; show() }
+            if host.buffering { Text("Буферизация…").padding().background(.black.opacity(0.7),in:Capsule()) }
             if host.preparing { VStack(spacing:18){ProgressView(); Text(host.active ? "Готовим совместный старт…" : "Загрузка…")} }
             if !host.problem.isEmpty { Text(host.problem).padding().background(.black.opacity(0.7)) }
             if let guest { GuestStatus(guest:guest,hidden:hidden) }
