@@ -60,18 +60,22 @@ jobs:
           if [[ -f "for_release/$GITHUB_REF_NAME/APK.sha256" ]]; then
             echo 'local=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Download locally signed APK and check its pinned digest
+      - name: Fetch locally signed APK from the staging branch
         if: steps.signing.outputs.local == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/release-input-${{ github.ref_name }}
+          path: release-input
+          persist-credentials: false
+      - name: Verify the pinned APK digest
+        if: steps.signing.outputs.local == 'true'
         run: |
           expected=$(cat "for_release/$GITHUB_REF_NAME/APK.sha256")
           [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
           mkdir -p dist
           file="dist/Kadr-$VERSION.apk"
-          gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/Kadr-$VERSION.apk?ref=release-input-$GITHUB_REF_NAME" > "$file"
-          printf '%s  %s\n' "$expected" "$file" | sha256sum --check
+          git -C release-input show "HEAD:Kadr-$VERSION.apk" > "$file"
+          printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c
       - name: Sign release APK with environment secrets
         if: steps.signing.outputs.local != 'true'
         env:
@@ -99,7 +103,7 @@ jobs:
       - name: Verify release files
         working-directory: dist
         run: |
-          sha256sum --check macos.sha256
+          shasum -a 256 -c macos.sha256
           sha256sum "Kadr-$VERSION.apk" "Kadr-$VERSION.pkg" "Kadr-macOS-$VERSION.zip" > SHA256SUMS
       - name: Create GitHub Release
         env:
