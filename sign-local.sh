@@ -3,7 +3,7 @@ set -eu
 : "${ANDROID_HOME:?Set ANDROID_HOME}"
 tools="$ANDROID_HOME/build-tools/35.0.0"
 keys=${KADR_SIGNING_DIR:-.signing}
-version=$(awk -F"'" '/^[[:space:]]*versionName /{print $2}' app/build.gradle)
+version=$(./scripts/version)
 [ -n "$version" ] && [ "$version" = "${1-$version}" ] || { echo "Version mismatch" >&2; exit 1; }
 mkdir -p dist
 file="dist/Kadr-$version.apk"

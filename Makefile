@@ -3,7 +3,7 @@ export ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 export JAVA_HOME ?= /Applications/Android Studio.app/Contents/jbr/Contents/Home
 endif
 
-VERSION := $(shell awk -F"'" '/^[[:space:]]*versionName /{print $$2}' app/build.gradle)
+VERSION := $(shell ./scripts/version)
 .PHONY: check build-debug build-release rustore-check
 check:
 	./gradlew :shared:jvmTest :app:testDebugUnitTest :app:lintDebug

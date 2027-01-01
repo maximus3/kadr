@@ -1,11 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+version=$(../scripts/version)
 work=$(mktemp -d .build/installer.XXXXXX)
 app="dist/$version/Кадр.app"
 output="dist/Kadr-$version.pkg"
 codesign --verify --strict "$app"
+test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "$(../scripts/version build)"
 mkdir -p "$work/root"
 ditto "$app" "$work/root/Кадр.app"
 pkgbuild --analyze --root "$work/root" "$work/Components.plist"

@@ -18,10 +18,10 @@ make rustore-check
 
 ## GitHub
 
-1. Увеличьте versionCode и versionName в `app/build.gradle`. Создайте `for_release/vX.Y.Z/` с CHANGELOG.md по [шаблону](CHANGELOG_TEMPLATE.md). В папке текущей версии есть описания для карточки. Обновляйте их по необходимости.
+1. Обновите version и увеличьте build в файле version.properties для обеих платформ. Создайте `for_release/vX.Y.Z/` с CHANGELOG.md по [шаблону](CHANGELOG_TEMPLATE.md). В папке текущей версии есть описания для карточки. Обновляйте их по необходимости.
 2. Проверьте проект и отправьте коммит в main. Обычный push запускает [проверки](../.github/workflows/build.yml).
 3. Для подписанных релизов настройте GitHub Environment `release`. Ограничьте его защищёнными тегами релизов, включите подтверждение запуска. В Environment secrets добавьте KEYSTORE_BASE64 (содержимое файла frame.p12 в Base64) и KEYSTORE_PASSWORD (пароль от этого ключа). Используйте только ключ Кадра.
-4. Создайте и отправьте тег `vX.Y.Z` на проверенном коммите. [Сборка релиза](../.github/workflows/release.yml) проверит версию, подпишет APK и приложит его вместе с контрольной суммой к GitHub Release. Выпуск тега не вызывает RuStore API.
+4. Создайте и отправьте тег `vX.Y.Z` на проверенном коммите. [Сборка релиза](../.github/workflows/release.yml) проверит версию, подпишет APK и добавит в GitHub Release подписанный APK, универсальный установщик PKG и архив ZIP для macOS, а также контрольные суммы SHA-256. Установщик не подписан Developer ID. Если любая из сборок не готова, публикация не запускается. Выпуск тега не вызывает RuStore API.
 
 ## RuStore
 

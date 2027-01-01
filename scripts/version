@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^version=//p' version.properties)
+build=$(sed -n 's/^build=//p' version.properties)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$build" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid version.properties" >&2; exit 1; }
+case "${1:-version}" in
+    version) echo "$version" ;;
+    build) echo "$build" ;;
+    tag)
+        [[ "${GITHUB_REF_NAME:-}" == "v$version" && -s "for_release/v$version/CHANGELOG.md" ]] ||
+            { echo "Tag must be v$version with matching changelog" >&2; exit 1; }
+        echo "VERSION=$version" >> "$GITHUB_ENV" ;;
+    *) exit 1 ;;
+esac

@@ -2,6 +2,9 @@ apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+def releaseInfo = new Properties()
+rootProject.file('version.properties').withInputStream { releaseInfo.load(it) }
+
 android {
     namespace 'dev.frame.app'
     compileSdk 35
@@ -9,8 +12,8 @@ android {
         applicationId 'dev.frame.rezka'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '0.7.0'
+        versionCode releaseInfo.getProperty('build').toInteger()
+        versionName releaseInfo.getProperty('version')
     }
     buildTypes {
         release {
