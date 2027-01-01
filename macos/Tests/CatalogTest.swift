@@ -3,6 +3,20 @@ import Foundation
 @main struct CatalogTest {
     static func main() throws {
         let url = URL(string:"https://example.org/series/55-orbit.html")!
+        let link = "http://192.168.1.7:54321/#" + UUID().uuidString
+        let site = url.origin
+        precondition(SearchInput("  " + link + "\n", site:site) == .room(link))
+        for input in ["http://192.168.1.7:54321/", "192.168.1.7:54321/#abc", "Ссылка " + link,
+                      "https://other.example/movie.html", "file:///Users/movie.mp4", "example.org/page"] {
+            precondition(!SearchInput(input, site:site).isTitle)
+        }
+        precondition(SearchInput(url.absoluteString, site:site) == .film(url))
+        for path in ["video.mp4?token=abc","playlist.m3u8"] {
+            let video = URL(string:"https://cdn.example/" + path)!
+            precondition(SearchInput(video.absoluteString, site:site) == .video(video))
+        }
+        precondition(SearchInput("  Орбита 2 ", site:site) == .title("Орбита 2"))
+        print("Search input tests passed")
         let f = try Film("""
         <div class=b-post__title><h1>Орбита</h1></div>
         <input id=ctrl_favs value=abc>

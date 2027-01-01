@@ -77,11 +77,23 @@ struct Root:View {
             VStack(alignment:.leading,spacing:16) {
                 Text("Ссылка на видео").font(.title2.bold())
                 TextField("HTTPS · MP4, M3U8 или страница из каталога",text:$address).textFieldStyle(.roundedBorder)
+                let invitation = Invite(address) != nil
+                if invitation {
+                    Text(host.active ? "Сначала закройте свою комнату в разделе «Смотреть вместе»." : "Это приглашение в «Смотреть вместе».").foregroundStyle(lime)
+                }
                 HStack {
                     Button("Отмена"){model.direct=false}.keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("Скачать"){openLink(download:true)}.disabled(secure(address)==nil)
-                    Button("Открыть"){openLink(download:false)}.disabled(secure(address)==nil).keyboardShortcut(.defaultAction)
+                    if invitation {
+                        Button("Подключиться") {
+                            model.direct=false
+                            model.join(address)
+                            address=""
+                        }.disabled(host.active)
+                    } else {
+                        Button("Скачать"){openLink(download:true)}.disabled(secure(address)==nil)
+                        Button("Открыть"){openLink(download:false)}.disabled(secure(address)==nil).keyboardShortcut(.defaultAction)
+                    }
                 }
             }.padding(28).frame(width:540)
         }

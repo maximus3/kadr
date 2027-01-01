@@ -20,6 +20,7 @@ struct CatalogView:View {
     @State private var message=""
     @State private var busy=false
     @State private var items=[Card]()
+    private var input: SearchInput { SearchInput(term, site:model.site.base) }
     var body:some View {
         HStack(spacing:14) {
             HStack{
@@ -27,13 +28,41 @@ struct CatalogView:View {
                 TextField("Фильмы и сериалы",text:$term).textFieldStyle(.plain).onSubmit{search()}
                 if !term.isEmpty {Button{term="";address=nil}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain)}
             }.padding(12).background(panel,in:Capsule())
-            Button("Найти"){search()}
+            Button("Найти"){search()}.disabled(!input.isTitle)
             Secondary("Сайт и вход","person.circle"){model.web=URL(string:model.site.base)}
+        }
+        if !input.isTitle {
+            HStack(spacing:14) {
+                Image(systemName:"link").foregroundStyle(lime)
+                switch input {
+                case .room(let invitation):
+                    if model.host.active {
+                        Text("У вас открыта комната. Чтобы присоединиться к другой, сначала закройте свою в разделе «Смотреть вместе».")
+                    } else {
+                        Text("Это приглашение в «Смотреть вместе». Подключиться к комнате?")
+                        Spacer()
+                        Primary("Подключиться","person.2.fill") { model.join(invitation) }
+                    }
+                case .film(let url):
+                    Text("Это ссылка на страницу в каталоге.")
+                    Spacer()
+                    Primary("Открыть карточку","film") { model.film=url }
+                case .video(let url):
+                    Text("Это прямая ссылка на видео.")
+                    Spacer()
+                    Primary("Смотреть","play.fill") {
+                        model.play(Movie(title:url.deletingPathExtension().lastPathComponent,url:url))
+                    }
+                case .hint(let text): Text(text)
+                case .title: EmptyView()
+                }
+            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+                .background(lime.opacity(0.09),in:RoundedRectangle(cornerRadius:14))
         }
         if let catalog,!catalog.folders.isEmpty {
             ScrollView(.horizontal){HStack{ForEach(catalog.folders){folder in Button(folder.title){address=folder.url}}}}
         }
-        if !message.isEmpty {
+        if !message.isEmpty && input.isTitle {
             HStack{Text(message).foregroundStyle(muted);Button("Обновить"){model.revision+=1}}
         }
         LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:16)],alignment:.leading,spacing:22){
@@ -52,9 +81,11 @@ struct CatalogView:View {
         Color.clear.frame(height:1).task(id:address){await fetch()}
     }
     func search() {
+        // Never send a room address or a signed video link as a catalog query.
+        guard case .title(let query) = input else { return }
         var url=URLComponents(string:model.site.base+"/search/")!
-        url.queryItems=[URLQueryItem(name:"do",value:"search"),URLQueryItem(name:"subaction",value:"search"),URLQueryItem(name:"q",value:term.clean)]
-        address=term.clean.isEmpty ? nil : url.url
+        url.queryItems=[URLQueryItem(name:"do",value:"search"),URLQueryItem(name:"subaction",value:"search"),URLQueryItem(name:"q",value:query)]
+        address=query.isEmpty ? nil : url.url
     }
     func fetch() async {
         let path = model.page == .favorites ? "/favorites/" : model.page == .resume ? "/continue/" : "/"

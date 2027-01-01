@@ -5,7 +5,7 @@ mkdir -p .build
 compile() {
     swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -I "$(xcrun --show-sdk-path)/usr/include/libxml2" "$@"
 }
-compile Sources/{Media,Catalog,Sync,Room}.swift Tests/CatalogTest.swift -o .build/catalogtest
+compile Sources/{Media,Catalog,Sync,Room,SearchInput}.swift Tests/CatalogTest.swift -o .build/catalogtest
 .build/catalogtest
 compile Sources/Room.swift Tests/RoomTest.swift -o .build/roomtest
 .build/roomtest
