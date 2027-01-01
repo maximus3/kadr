@@ -1,4 +1,4 @@
-# Кадр · Android 0.7.0 и macOS 0.2.0
+# Кадр · Android 0.7.0 и macOS 0.2.1
 
 Один APK для телефонов и телевизоров с Android 8.0 и новее. Для [macOS 14+](macos/README.md) есть универсальное приложение для Apple Silicon и Intel. Пакет `dev.frame.rezka` устанавливается рядом с HDrezka App. [Разбор старого проекта](REVIEW.md).
 

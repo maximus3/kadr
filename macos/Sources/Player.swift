@@ -46,18 +46,16 @@ struct Cinema: View {
     var guest:Follower?
     @State private var drag:Double?
     @State private var volume = 1.0
-    @State private var hidden = false
-    @State private var hideTask: Task<Void,Never>?
+    @StateObject private var idle = PlaybackIdle()
+    @State private var running = false
     @State private var trim = false
+    @State private var menuOpen = false
     var player:AVPlayer { guest?.player ?? host.player }
-    func show() {
-        hidden = false
-        hideTask?.cancel()
-        hideTask = Task {
-            try? await Task.sleep(for:.seconds(3))
-            if !Task.isCancelled && (guest != nil || host.playing) { hidden = true }
-        }
+    var autoHide: Bool {
+        running && drag == nil && !trim && !menuOpen && !model.roomSheet && !model.direct &&
+        model.countdown == 0 && host.problem.isEmpty
     }
+    func show() { idle.reveal(autoHide:autoHide) }
     var body:some View {
         ZStack {
             Color.black
@@ -67,7 +65,7 @@ struct Cinema: View {
             if host.buffering { Text("Буферизация…").padding().background(.black.opacity(0.7),in:Capsule()) }
             if host.preparing { VStack(spacing:18){ProgressView(); Text(host.active ? "Готовим совместный старт…" : "Загрузка…")} }
             if !host.problem.isEmpty { Text(host.problem).padding().background(.black.opacity(0.7)) }
-            if let guest { GuestStatus(guest:guest,hidden:hidden) }
+            if let guest { GuestStatus(guest:guest,hidden:idle.hidden) }
             if let next = model.next,model.countdown>0 {
                 VStack(spacing:18) {
                     Text("Далее через \(model.countdown) с").foregroundStyle(lime)
@@ -121,11 +119,21 @@ struct Cinema: View {
                             .keyboardShortcut("f",modifiers:[])
                     }
                 }.padding(24).background(LinearGradient(colors:[.clear,.black.opacity(0.94)],startPoint:.top,endPoint:.bottom))
-            }.opacity(hidden && host.problem.isEmpty ? 0 : 1).allowsHitTesting(!hidden)
+            }.opacity(idle.hidden ? 0 : 1).allowsHitTesting(!idle.hidden)
         }.buttonStyle(.plain).font(.system(size:16,weight:.medium))
-        .onContinuousHover{ phase in if case .active = phase {show()} }
-        .onAppear {volume = Double(player.volume);show()}
-        .onDisappear{hideTask?.cancel()}
+        .onContinuousHover { _ in show() }
+        .onAppear { volume = Double(player.volume); show() }
+        .onReceive(player.publisher(for:\.timeControlStatus).receive(on:RunLoop.main)) { status in
+            running = status == .playing
+        }
+        .onChange(of:autoHide) { _,_ in show() }
+        .onReceive(NotificationCenter.default.publisher(for:NSMenu.didBeginTrackingNotification)) { _ in menuOpen = true }
+        .onReceive(NotificationCenter.default.publisher(for:NSMenu.didEndTrackingNotification)) { _ in menuOpen = false }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didResignKeyNotification)) { _ in
+            idle.reveal(autoHide:false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)) { _ in show() }
+        .onDisappear { idle.reveal(autoHide:false) }
         .onExitCommand { if model.countdown>0 {model.countdown=0} else {model.close()} }
     }
 }

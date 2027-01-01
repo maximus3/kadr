@@ -27,11 +27,16 @@ import WebKit
             _ = try? await web.evaluateJavaScript("if(!document.querySelector('#join').hidden) document.querySelector('#join').click()")
             let ok = try? await web.evaluateJavaScript("document.querySelector('video').currentTime > 3.2 && !document.querySelector('video').paused") as? Bool
             if ok == true {
+                try await Task.sleep(for:.milliseconds(3300))
+                let hidden = try await web.evaluateJavaScript("getComputedStyle(screenArea).cursor === 'none'")
+                precondition(hidden as? Bool == true)
+                let shown = try await web.evaluateJavaScript("screenArea.dispatchEvent(new Event('pointermove')); getComputedStyle(screenArea).cursor !== 'none'")
+                precondition(shown as? Bool == true)
                 server.update(Playback(url:file,title:"Кадр",seconds:9,rate:0))
                 try await Task.sleep(for:.seconds(1))
                 let paused = try await web.evaluateJavaScript("document.querySelector('video').paused && Math.abs(document.querySelector('video').currentTime-9)<0.2")
                 precondition(paused as? Bool == true)
-                print("WebKit playback, seek and pause passed")
+                print("WebKit playback, cursor, seek and pause passed")
                 return
             }
         }

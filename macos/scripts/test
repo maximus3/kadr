@@ -8,6 +8,8 @@ scripts/core ":shared:linkDebugFrameworkMacos${target#macos}"
 compile() {
     swiftc -target "$(uname -m)-apple-macos14.0" -module-cache-path .build/modules -F "../shared/build/bin/$target/debugFramework" -framework KadrCore -lc++ "$@"
 }
+compile Sources/PlaybackIdle.swift Tests/PlaybackIdleTest.swift -o .build/idletest
+.build/idletest
 compile Sources/{Media,Catalog,Sync,Room,SearchInput}.swift Tests/CatalogTest.swift -o .build/catalogtest
 .build/catalogtest
 compile Sources/Room.swift Tests/RoomTest.swift -o .build/roomtest
