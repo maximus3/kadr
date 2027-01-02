@@ -387,6 +387,7 @@ fun Settings(app: Frame, dismiss: () -> Unit, update: () -> Unit, login: () -> U
                     Text("Автопереход к следующей серии", Modifier.weight(1f).padding(end = 12.dp))
                     Switch(app.autoplay, app::enableAutoplay, Modifier.remoteFocus())
                 }
+                RewindSetting(app)
                 OutlinedButton(update, Modifier.remoteFocus()) { Text("Проверить обновления · ${installedVersion(app)}") }
                 SyncSetting(app)
                 HorizontalDivider()
@@ -403,6 +404,27 @@ fun Settings(app: Frame, dismiss: () -> Unit, update: () -> Unit, login: () -> U
         }, confirmButton = {
             Button({ app.setMirror(valid!!); login() }, Modifier.remoteFocus(), enabled = valid != null) { Text("Открыть сайт") }
         }, dismissButton = { TextButton(dismiss, Modifier.remoteFocus()) { Text("Закрыть") } })
+}
+
+@Composable
+private fun RewindSetting(app: Frame) {
+    var open by remember { mutableStateOf(false) }
+    val size = app.rewindMiB
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth().remoteFocus()) {
+            Text("Кеш перемотки", Modifier.weight(1f))
+            Text(RewindLimits.option(size).label)
+            Icon(Icons.Rounded.ArrowDropDown, null)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            RewindLimits.choices.forEach { choice ->
+                DropdownMenuItem(text = { Text(choice.label) }, modifier = Modifier.remoteFocus(Shape),
+                    trailingIcon = { if (size == choice.mib) Icon(Icons.Rounded.Check, "Выбрано", tint = Lime) },
+                    onClick = { app.chooseRewind(choice.mib); open = false })
+            }
+        }
+        Text(RewindLimits.hint(size), color = Muted, style = MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable

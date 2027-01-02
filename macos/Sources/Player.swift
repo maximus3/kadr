@@ -11,7 +11,9 @@ struct Surface:NSViewRepresentable {
         view.player = player
         return view
     }
-    func updateNSView(_ view:AVPlayerView,context:Context) { view.player = player }
+    func updateNSView(_ view:AVPlayerView,context:Context) {
+        if view.player !== player { view.player = player }
+    }
 }
 
 struct Tracks: View {

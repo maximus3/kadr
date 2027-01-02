@@ -21,7 +21,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.media3.common.*
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
@@ -69,8 +68,9 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
     var ended by remember { mutableStateOf(false) }
     var resumed by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
+    val rewind = remember(video) { if (saved == null && !video.local) app.newRewind() else null }
     val player = remember(video) {
-        ExoPlayer.Builder(activity).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build().apply {
+        playbackBuilder(activity).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
@@ -81,7 +81,7 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
                 }
             })
             try {
-                setMediaSource(app.source(video, saved), video.position)
+                setMediaSource(app.source(video, saved, rewind?.cache), video.position)
                 prepare()
                 playWhenReady = true
             } catch (_: IllegalStateException) {
@@ -117,6 +117,7 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
             player.removeListener(checkpoint)
             save(true)
             player.release()
+            rewind?.close()
         }
     }
     if (host != null) BindRoom(host,player,app,video,saved,resumed)

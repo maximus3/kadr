@@ -78,14 +78,44 @@ final class RoomServer: @unchecked Sendable {
     private var transfers = [ObjectIdentifier: StreamTransfer]()
 
     private let upstream: URLSessionConfiguration
+    private let rewind: RewindCache?
+    private var roomFile = false
 
-    init(html: Data, online: Bool = false, upstream: URLSessionConfiguration = .ephemeral) {
+    init(html: Data, online: Bool = false, upstream: URLSessionConfiguration = .ephemeral, rewind: RewindCache? = nil) {
+        self.rewind = rewind
         self.upstream = upstream
         self.html = html
         self.online = online
     }
 
+    // A separate loopback-only listener for AVPlayer. Invitations and room
+    // state always refer to the original source, never to this endpoint.
+    func localURL(for url: URL) async -> URL {
+        guard rewind != nil, ["https","http"].contains(url.scheme),
+              var components = URLComponents(url:url,resolvingAgainstBaseURL:false) else { return url }
+        components.scheme = "https"
+        guard let source = components.string else { return url }
+        let pair = AsyncStream<URL>.makeStream()
+        queue.async { [self] in
+            // RoomStreams indexes HTTPS references only. The guest's HTTP
+            // transport is restored solely for paths on the invited server.
+            roomFile = url.scheme == "http"
+            streams = RoomStreams(root:"/\(token)/video/\(generation)",source:source)
+        }
+        start(ip:"127.0.0.1",status:{ [weak self] result in
+            if case .success(let address) = result, let entry = self?.streams?.entry,
+               let base = URL(string:address), let local = URL(string:entry,relativeTo:base)?.absoluteURL {
+                pair.continuation.yield(local)
+            }
+            pair.continuation.finish()
+        }, count:{ _ in })
+        queue.asyncAfter(deadline:.now()+2) { pair.continuation.finish() }
+        for await address in pair.stream { return address }
+        return url
+    }
+
     func start(ip: String, status: @escaping (Result<String,Error>) -> Void, count: @escaping (Int) -> Void, readiness: @escaping (Int,Int) -> Void = { _,_ in }) {
+        precondition(rewind == nil || ip == "127.0.0.1")
         queue.async { self.onReady = readiness }
         queue.async { [self] in
             do {
@@ -192,11 +222,11 @@ final class RoomServer: @unchecked Sendable {
         }
         guard cmd.count == 3, head || cmd[0] == "GET" else { reply("405 Method Not Allowed"); return }
         let path = String(cmd[1])
-        if path == "/" { reply("200 OK", "text/html; charset=utf-8", html); return }
+        if rewind == nil && path == "/" { reply("200 OK", "text/html; charset=utf-8", html); return }
         let prefix = "/\(token)/"
         guard path.hasPrefix(prefix) else { reply("404 Not Found"); return }
         let route = String(path.dropFirst(prefix.count))
-        if route.hasPrefix("state/"), let id = UUID(uuidString: String(route.dropFirst(6))) {
+        if rewind == nil, route.hasPrefix("state/"), let id = UUID(uuidString: String(route.dropFirst(6))) {
             let now = clockTime()
             if viewers.count < 128 || viewers[id] != nil { viewers[id] = now }
             if let header = lines.first(where: { $0.lowercased().hasPrefix("x-kadr-ready:") }),
@@ -219,9 +249,11 @@ final class RoomServer: @unchecked Sendable {
             return
         }
         let range = lines.first { $0.lowercased().hasPrefix("range:") }?.dropFirst(6).trimmingCharacters(in: .whitespaces)
-        if let streams, let raw = streams.lookup(path:path), let url = URL(string:raw) {
+        if let streams, let raw = streams.lookup(path:path), var target = URLComponents(string:raw) {
+            if roomFile { target.scheme = "http" }
+            guard let url = target.url else { reply("404 Not Found"); return }
             let key = ObjectIdentifier(c)
-            let transfer = StreamTransfer(connection:c,streams:streams,path:path,headers:headers,head:head)
+            let transfer = StreamTransfer(connection:c,streams:streams,path:path,headers:headers,head:head,rewind:rewind)
             sending.insert(key)
             transfers[key] = transfer
             transfer.start(url:url,range:range,queue:queue,config:upstream)

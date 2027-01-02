@@ -104,6 +104,32 @@ class Frame : Application() {
     }
     private val db by lazy { StandaloneDatabaseProvider(this) }
     private val cache by lazy { SimpleCache(filesDir.resolve("offline"), NoOpCacheEvictor(), db) }
+    var rewindMiB by mutableIntStateOf(RewindLimits.defaultMiB)
+        private set
+    fun chooseRewind(mib: Int) {
+        rewindMiB = RewindLimits.option(mib).mib
+        prefs.edit { putInt("rewindMiB", rewindMiB) }
+    }
+
+    // Each player owns a separate disposable cache. A new cap never changes
+    // an open player or the offline DownloadManager's cache.
+    private val rewindRoot by lazy { cacheDir.resolve("rewind") }
+    private val rewindRun = UUID.randomUUID().toString()
+    internal class RewindSession(val cache: Cache, private val dispose: () -> Unit) : AutoCloseable {
+        override fun close() = dispose()
+    }
+    internal fun newRewind(): RewindSession? {
+        if (rewindMiB == 0) return null
+        val folder = rewindRoot.resolve(rewindRun).resolve(UUID.randomUUID().toString())
+        val buffer = SimpleCache(folder, LeastRecentlyUsedCacheEvictor(rewindMiB * 1024L * 1024), db)
+        return RewindSession(buffer) {
+            cacheCleanup.execute {
+                buffer.release()
+                SimpleCache.delete(folder,db)
+            }
+        }
+    }
+    private val cacheCleanup = Executors.newSingleThreadExecutor()
     val manager by lazy {
         val normal = DefaultDownloaderFactory(
             CacheDataSource.Factory().setCache(cache).setUpstreamDataSourceFactory(media),
@@ -125,6 +151,14 @@ class Frame : Application() {
         val savedMode = prefs.getString("displayMode", null)
         mode = DisplayMode.entries.find { it.name == savedMode }
         autoplay = prefs.getBoolean("autoplay", true)
+        rewindMiB = RewindLimits.option(prefs.getInt("rewindMiB",RewindLimits.defaultMiB)).mib
+        cacheCleanup.execute {
+            // Stale sessions after process death. Never touch the current run.
+            rewindRoot.listFiles()?.filter { it.isDirectory && it.name != rewindRun }?.forEach { run ->
+                run.listFiles()?.filter { it.isDirectory }?.forEach { SimpleCache.delete(it,db) }
+                run.delete()
+            }
+        }
         site = prefs.getString("site", "https://rezka.fi").orEmpty()
         onlyUnmetered = prefs.getBoolean("unmetered", false)
         history = store.load(prefs.getString("recent", "[]") ?: "[]")
@@ -324,7 +358,7 @@ class Frame : Application() {
         }
     }
 
-    fun source(v: Video, saved: Download?) = when {
+    fun source(v: Video, saved: Download?, rewind: Cache?) = when {
         v.local -> DefaultMediaSourceFactory(this).createMediaSource(MediaItem.fromUri(Uri.parse(v.url)))
         saved != null && published(saved.request.id) != null -> DefaultMediaSourceFactory(this).createMediaSource(
             MediaItem.fromUri(checkNotNull(published(saved.request.id)))
@@ -335,7 +369,7 @@ class Frame : Application() {
             DefaultMediaSourceFactory(offline).createMediaSource(checkNotNull(resolved(saved.request)).toMediaItem())
         }
         v.url.startsWith("kadr:") -> error("Offline episode missing")
-        else -> DefaultMediaSourceFactory(media).createMediaSource(MediaItem.fromUri(v.url))
+        else -> bufferedSource(rewind, media, v.url)
     }
 }
 

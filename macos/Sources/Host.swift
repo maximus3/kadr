@@ -21,6 +21,7 @@ import Combine
     private var acknowledged = -1
     private var revision = 0
     private var url: URL?
+    private var playback: PlaybackSource?
     private var preparation: Task<Void,Never>?
     private var timer: AnyCancellable?
     private var timeline = Playback()
@@ -80,8 +81,11 @@ import Combine
         unload()
         self.title = title
         self.url = url
-        let item = AVPlayerItem(url:url)
-        item.preferredForwardBufferDuration = 20
+        playback = PlaybackSource(url)
+        command(at,play:true)
+    }
+
+    private func install(_ item: AVPlayerItem) {
         player.replaceCurrentItem(with:item)
         end = NotificationCenter.default.publisher(for:AVPlayerItem.didPlayToEndTimeNotification,object:item)
             .receive(on:DispatchQueue.main).sink { [weak self, weak item] _ in
@@ -92,7 +96,6 @@ import Combine
                 self.broadcast(position:self.time,rate:0)
                 self.onEnd?()
             }
-        command(at,play:true)
     }
 
     func unload() {
@@ -101,6 +104,7 @@ import Combine
         end = nil
         player.pause()
         player.replaceCurrentItem(with:nil)
+        playback = nil
         preparing = false
         playing = false
         url = nil
@@ -112,6 +116,16 @@ import Combine
     }
 
     func toggle() {
+        if playing && !preparing && player.currentItem?.status == .readyToPlay {
+            preparation?.cancel()
+            player.pause()
+            time = player.position
+            playing = false
+            buffering = false
+            revision += 1
+            broadcast(position:time,rate:0)
+            return
+        }
         command(!playing && duration>0 && time >= duration-0.1 ? 0 : time, play:!playing)
     }
     func seek(_ target: Double) { command(target, play:playing) }
@@ -137,16 +151,24 @@ import Combine
         let destination = time
         preparation = Task {
             do {
-                try await player.prepare(destination,speed:play ? speed : 0)
+                guard let playback else { return }
+                let prime = native > 0 || viewers > 0 || player.currentItem == nil || abs(player.position-destination) >= 0.001
+                try await playback.prepare(player,at:destination,speed:play && prime ? speed : 0, install:install)
                 try Task.checkCancellation()
                 guard play else { return }
+                if native == 0 && viewers == 0 {
+                    preparing = false
+                    player.playImmediately(atRate:Float(speed))
+                    broadcast(position:destination,rate:speed)
+                    return
+                }
                 // Do not let a disconnected or broken client permanently block the host.
                 let timeout = clockTime() + 8
                 while native > 0 && acknowledged != revision && clockTime() < timeout {
                     try await Task.sleep(for:.milliseconds(20))
                 }
                 try Task.checkCancellation()
-                let start = clockTime() + (native > 0 || viewers > 0 ? (online ? 1.2 : 0.35) : 0.08)
+                let start = clockTime() + (online ? 1.2 : 0.35)
                 preparing = false
                 broadcast(position:destination,rate:speed,anchor:start)
                 try await player.startTogether(at:destination, rate:speed, clock:start)

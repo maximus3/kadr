@@ -1,4 +1,5 @@
 import SwiftUI
+import KadrCore
 
 struct MovieRow:View {
     @EnvironmentObject var model:Model
@@ -113,6 +114,7 @@ struct Preferences:View {
     @ObservedObject var queue:Transfers
     @ObservedObject var updates: Updates
     @State private var address = ""
+    @AppStorage(RewindSettings.key) private var rewind = RewindSettings.initial
     var body:some View {
         VStack(alignment:.leading,spacing:18){
             HStack {
@@ -137,6 +139,15 @@ struct Preferences:View {
             Toggle("Сохранять прогресс на HDRezka",isOn:$site.sync)
             Text("В очереди на отправку · \(site.pending.count)").foregroundStyle(muted)
             Toggle("Автопереход к следующей серии",isOn:$model.auto)
+            VStack(alignment:.leading,spacing:7) {
+                Picker("Кеш перемотки",selection:$rewind) {
+                    ForEach(RewindLimits.shared.choices,id:\.mib) { choice in
+                        Text(choice.label).tag(Int(choice.mib))
+                    }
+                }.fixedSize()
+                Text(RewindLimits.shared.hint(mib:Int32(clamping:rewind))).foregroundStyle(muted)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
             Toggle("Загружать только в безлимитных сетях",isOn:$queue.unmetered)
             Text("Файлы сохраняются в Загрузки/Kadr. Для MKV и загрузок HLS используется установленный FFmpeg.").foregroundStyle(muted)
         }.toggleStyle(.switch).padding(24).background(panel,in:RoundedRectangle(cornerRadius:20)).onAppear{address=site.base}

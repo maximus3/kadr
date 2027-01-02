@@ -24,10 +24,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.media3.common.*
 import androidx.media3.datasource.*
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.hls.HlsMediaSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.OkHttpClient
 import androidx.media3.ui.PlayerView
@@ -79,12 +75,14 @@ private class Offset {
 fun GuestPlayer(link: String, exit: () -> Unit) {
     val context = LocalContext.current
     // Guest URLs must not inherit the viewer's site credentials or load local files.
+    val app = context.applicationContext as Frame
+    val rewind = remember(link) { app.newRewind() }
     val streams = remember {
         val client = OkHttpClient.Builder().followSslRedirects(false).addInterceptor { chain ->
             if (!chain.request().url.isHttps) throw IOException("HTTPS required")
             chain.proceed(chain.request())
         }.build()
-        DefaultMediaSourceFactory(OkHttpDataSource.Factory(client))
+        OkHttpDataSource.Factory(client)
     }
     val activity = context as Activity
     DisposableEffect(activity) {
@@ -103,7 +101,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
     }
     var notice by remember { mutableStateOf("Сверяем часы…") }
     val player = remember(link) {
-        ExoPlayer.Builder(context).build().apply {
+        playbackBuilder(context).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
         }
@@ -113,7 +111,7 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
         resumed = true
         onPauseOrDispose { resumed = false; player.pause() }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(player) { onDispose { player.release(); rewind?.close() } }
     BackHandler(onBack = exit)
     LaunchedEffect(player,resumed) {
         if (!resumed) return@LaunchedEffect
@@ -161,17 +159,16 @@ fun GuestPlayer(link: String, exit: () -> Unit) {
                     if (src != source) {
                         val media = when {
                             client.isFile(src) -> {
-                                val item = MediaItem.fromUri("kadr-room://local$src")
+                                val url = "kadr-room://local$src"
                                 val factory = DataSource.Factory { GuestSource(client,src) }
-                                if (src.endsWith(".m3u8")) HlsMediaSource.Factory(factory).createMediaSource(item)
-                                else ProgressiveMediaSource.Factory(factory).createMediaSource(item)
+                                bufferedSource(rewind?.cache, factory, url, room = true)
                             }
-                            !client.online && secure(src) != null -> streams.createMediaSource(MediaItem.fromUri(src))
+                            !client.online && secure(src) != null -> bufferedSource(rewind?.cache, streams, src)
                             else -> throw IOException("Unsupported room source")
                         }
                         player.setMediaSource(media,target)
                         player.prepare()
-                    } else player.seekTo(target)
+                    } else if (kotlin.math.abs(player.currentPosition - target) > 10) player.seekTo(target)
                     notice = "Подготовка видео…"
                     source = src
                     revision = rev

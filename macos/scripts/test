@@ -10,14 +10,17 @@ compile() {
 }
 compile Sources/PlaybackIdle.swift Tests/PlaybackIdleTest.swift -o .build/idletest
 .build/idletest
-compile Sources/{Media,Catalog,Sync,Room,StreamTransfer,SearchInput}.swift Tests/CatalogTest.swift -o .build/catalogtest
+compile Sources/{Media,Catalog,Sync,Room,StreamTransfer,Rewind,SearchInput}.swift Tests/CatalogTest.swift -o .build/catalogtest
 .build/catalogtest
-compile Sources/{Room,StreamTransfer}.swift Tests/RoomTest.swift -o .build/roomtest
+compile Sources/{Room,StreamTransfer,Rewind}.swift Tests/RoomTest.swift -o .build/roomtest
 .build/roomtest
 ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=480x270:rate=30 -f lavfi -i anullsrc=r=48000:cl=stereo -t 45 -vcodec libx264 -preset ultrafast -g 30 -acodec aac -movflags +faststart .build/sample.mp4
-compile Sources/{Host,Room,StreamTransfer,Sync}.swift Tests/SyncTest.swift -o .build/synctest
+compile Sources/{Host,Room,StreamTransfer,Rewind,Sync}.swift Tests/SyncTest.swift -o .build/synctest
 .build/synctest
 compile Sources/{TransferStats,Media}.swift Tests/StatsTest.swift -o .build/statstest
 .build/statstest
-compile Sources/{Room,StreamTransfer}.swift Tests/WebTest.swift -o .build/webtest
+compile Sources/{Room,StreamTransfer,Rewind}.swift Tests/WebTest.swift -o .build/webtest
 .build/webtest
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo -t 160 -vcodec libx264 -preset ultrafast -g 48 -acodec aac -movflags +faststart .build/rewind.mp4
+compile Sources/{Room,StreamTransfer,Rewind,Sync}.swift Tests/RewindTest.swift -o .build/rewindtest
+.build/rewindtest

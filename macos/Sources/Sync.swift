@@ -54,6 +54,63 @@ struct Invite {
 
 func mediaTime(_ seconds: Double) -> CMTime { CMTime(seconds:seconds, preferredTimescale:60000) }
 
+enum RewindSettings {
+    static let key = "rewindMiB"
+    static let initial = Int(RewindLimits.shared.defaultMiB)
+    static var selected: Int {
+        let value = UserDefaults.standard.object(forKey:key) as? Int ?? initial
+        return Int(RewindLimits.shared.option(mib:Int32(clamping:value)).mib)
+    }
+}
+
+// Keep one cache across every pause, seek and revision for the same movie.
+@MainActor final class PlaybackSource {
+    private var server: RoomServer?
+    private let address: Task<URL,Never>
+    private let original: URL
+
+    init(_ url: URL) {
+        original = url
+        let limit = RewindSettings.selected
+        let proxy = url.isFileURL || limit == 0 ? nil :
+            RewindCache(capacity:limit).map { RoomServer(html:Data(),rewind:$0) }
+        server = proxy
+        address = Task { await proxy?.localURL(for:url) ?? url }
+    }
+
+    private func item(_ url: URL) -> AVPlayerItem {
+        let item = AVPlayerItem(url:url)
+        item.audioTimePitchAlgorithm = .varispeed
+        item.preferredForwardBufferDuration = 25
+        return item
+    }
+
+    func prepare(_ player: AVPlayer, at position: Double, speed: Double,
+                 install: (AVPlayerItem) -> Void) async throws {
+        try Task.checkCancellation()
+        if player.currentItem == nil {
+            let url = await address.value
+            try Task.checkCancellation()
+            if url == original { server?.stop(); server = nil }
+            install(item(url))
+        }
+        do {
+            try await player.prepare(position,speed:speed)
+        } catch {
+            try Task.checkCancellation()
+            // Some CDNs require AVFoundation's native transport. Retry once
+            // without the cache, preserving the original room URL and position.
+            guard let server else { throw error }
+            self.server = nil
+            server.stop()
+            install(item(original))
+            try await player.prepare(position,speed:speed)
+        }
+    }
+
+    deinit { address.cancel(); server?.stop() }
+}
+
 extension AVPlayer {
     var position: Double {
         let value = currentTime().seconds
@@ -65,11 +122,11 @@ extension AVPlayer {
     }
 
     @MainActor func prepare(_ seconds: Double, speed: Double) async throws {
+        try Task.checkCancellation()
         pause()
         cancelPendingPrerolls()
         guard let item = currentItem else { throw Failure("Нет видео.") }
         item.cancelPendingSeeks()
-        item.audioTimePitchAlgorithm = .varispeed
         for _ in 0..<600 {
             if item.status == .failed || status == .failed { break }
             if item.status == .readyToPlay && status == .readyToPlay { break }
@@ -79,9 +136,12 @@ extension AVPlayer {
         guard currentItem === item, item.status == .readyToPlay, status == .readyToPlay else {
             throw Failure("Не удалось открыть видео. Проверьте сеть или выберите другое качество.")
         }
-        let ok = await seek(to: mediaTime(seconds), toleranceBefore:.zero, toleranceAfter:.zero)
-        try Task.checkCancellation()
-        guard ok, currentItem === item else { throw Failure("Нет доступа к этой позиции.") }
+        // Re-seeking to the frame we just paused on flushes the decoder.
+        if abs(position - seconds) >= 0.001 {
+            let ok = await seek(to: mediaTime(seconds), toleranceBefore:.zero, toleranceAfter:.zero)
+            try Task.checkCancellation()
+            guard ok, currentItem === item else { throw Failure("Нет доступа к этой позиции.") }
+        }
         if speed > 0 && rate == 0 && status == .readyToPlay {
             _ = await preroll(atRate:Float(speed))
             try Task.checkCancellation()
@@ -134,6 +194,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var ready = -1
     private var revision = -1
     private var source = ""
+    private var playback: PlaybackSource?
     private var running = false
     private var checkAfter = 0.0
     private var driftFilter = RoomDrift(online:false)
@@ -212,9 +273,8 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             preparation?.cancel()
             player.pause()
             if source != s.src {
-                let item = AVPlayerItem(url:url)
-                item.preferredForwardBufferDuration = 20
-                player.replaceCurrentItem(with:item)
+                player.replaceCurrentItem(with:nil)
+                playback = PlaybackSource(url)
             }
             source = s.src
             title = s.title
@@ -225,7 +285,10 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             message = "Готовим видео…"
             preparation = Task {
                 do {
-                    try await player.prepare(target, speed:s.preparing || s.rate>0 ? s.speed : 0)
+                    guard let playback else { return }
+                    try await playback.prepare(player,at:target,speed:s.preparing || s.rate>0 ? s.speed : 0) {
+                        player.replaceCurrentItem(with:$0)
+                    }
                     try Task.checkCancellation()
                     ready = s.revision
                     message = "Ожидаем ведущего"
@@ -290,6 +353,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         preparation?.cancel()
         player.pause()
         player.replaceCurrentItem(with:nil)
+        playback = nil
         source = ""
         revision = -1
         ready = -1
