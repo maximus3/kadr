@@ -44,6 +44,22 @@ private fun Throwable.forUser(): SiteMessage {
 fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, login: () -> Unit,
                play: (Video) -> Unit, external: (android.net.Uri) -> Unit, queue: (Video) -> Unit,
                known: Set<String>, queueSeries: (List<EpisodePlan>) -> Unit) {
+    var path by rememberSaveable(url) { mutableStateOf(arrayListOf(url)) }
+    val current = path.last()
+    key(current) {
+        FilmPage(app, current, copies, {
+            if (path.size == 1) close() else path = ArrayList(path.dropLast(1))
+        }, login, play, external, queue, known, queueSeries) { target ->
+            val previous = path.indexOf(target)
+            path = ArrayList(if (previous >= 0) path.take(previous+1) else path + target)
+        }
+    }
+}
+
+@Composable
+private fun FilmPage(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, login: () -> Unit,
+                     play: (Video) -> Unit, external: (android.net.Uri) -> Unit, queue: (Video) -> Unit,
+                     known: Set<String>, queueSeries: (List<EpisodePlan>) -> Unit, openPart: (String) -> Unit) {
     var details by remember(url) { mutableStateOf<Details?>(null) }
     var error by remember(url) { mutableStateOf<SiteMessage?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
@@ -100,21 +116,79 @@ fun FilmScreen(app: Frame, url: String, copies: List<Copy>, close: () -> Unit, l
                 }
                 Variants(app, d, login, play, queue, known, queueSeries)
             }
-            val summary: @Composable () -> Unit = {
-                if (d.summary.isNotEmpty()) {
-                    Heading("Описание")
-                    Text(d.summary, color = Muted, lineHeight = 22.sp)
-                }
-            }
             val gap = Arrangement.spacedBy(14.dp)
             if (tv) Row(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-                Column(Modifier.weight(1f).then(body), verticalArrangement = gap) { info(); summary() }
-                Column(Modifier.weight(1.12f).then(body), verticalArrangement = gap) { actions() }
+                Column(Modifier.weight(1f).then(body), verticalArrangement = gap) {
+                    info()
+                    FilmRatings(d.ratings)
+                    FilmInformation(d, openPart)
+                }
+                Column(Modifier.weight(1.12f).verticalScroll(rememberScrollState()).padding(18.dp),
+                    verticalArrangement = gap) { actions() }
             } else Column(body, verticalArrangement = gap) {
                 info()
+                FilmRatings(d.ratings)
                 actions()
-                summary()
+                FilmInformation(d, openPart)
+            }
+        }
+    }
+}
 
+@Composable
+private fun FilmRatings(ratings: List<FilmRating>) {
+    if (ratings.isEmpty()) return
+    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ratings.forEach { rating ->
+            Column(Modifier.weight(1f).background(Panel,RoundedCornerShape(14.dp)).padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(rating.label, color = Muted, fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(Icons.Rounded.Star, null, Modifier.size(16.dp), tint = Lime)
+                    Text(rating.score, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                }
+                if (rating.votes.isNotEmpty()) Text("(${rating.votes})", color = Muted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmInformation(d: Details, openPart: (String) -> Unit) {
+    val tv = LocalTv.current
+    val shape = RoundedCornerShape(14.dp)
+    if (d.parts.isNotEmpty()) {
+        Heading("Все части")
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            d.parts.forEach { part ->
+                val base = Modifier.fillMaxWidth().clip(shape)
+                    .background(if (part.current) Lime.copy(alpha = 0.12f) else Panel)
+                val enabled = if (part.current) base else base.remoteFocus(shape).clickable { openPart(part.url) }
+                Row(enabled.heightIn(min = 54.dp).padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),verticalAlignment = Alignment.CenterVertically) {
+                    if (part.current) Icon(Icons.Rounded.PlayArrow, "Текущая часть", Modifier.size(20.dp), tint = Lime)
+                    else Text(part.number, Modifier.width(20.dp), color = Muted, fontSize = 13.sp)
+                    Column(Modifier.weight(1f)) {
+                        Text(part.title, fontWeight = FontWeight.SemiBold, color = if (part.current) Lime else Color.White)
+                        if (part.year.isNotEmpty()) Text(part.year, color = Muted, fontSize = 13.sp)
+                    }
+                    if (part.score.isNotEmpty()) Text(part.score, fontWeight = FontWeight.Bold)
+                    if (!part.current) Icon(Icons.Rounded.ChevronRight,null,Modifier.size(18.dp),tint = Muted)
+                }
+            }
+        }
+    }
+    val readable = if (tv) Modifier.fillMaxWidth().remoteFocus(shape).focusable().padding(12.dp) else Modifier
+    if (d.summary.isNotEmpty()) {
+        Heading("Описание")
+        Text(d.summary,readable,color = Color.White.copy(alpha = .86f),lineHeight = 23.sp)
+    }
+    if (d.facts.isNotEmpty()) {
+        Heading(if (d.serial) "О сериале" else "О фильме")
+        d.facts.forEach { fact ->
+            Column(readable,verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(fact.label,color = Muted,fontSize = 13.sp)
+                Text(fact.value,lineHeight = 21.sp)
             }
         }
     }

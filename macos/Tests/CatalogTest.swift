@@ -40,6 +40,22 @@ import Foundation
         precondition(options.count==3 && options.first?.url.lastPathComponent=="f.mp4")
         let local = Movie.file(URL(fileURLWithPath:"Орбита.S01E02.mp4"))
         precondition(local.episode?.number==2 && local.title=="Орбита")
+        let movie = try Film("""
+        <h1>Орбита</h1>
+        <table class=b-post__info><tr><td>Жанр:</td><td>Фантастика</td></tr>
+          <tr><td>Рейтинги:</td><td><span class="b-post__info_rates imdb">IMDb: <span>7.8</span> (123)</span></td></tr></table>
+        <div class=b-post__description_text>Описание фильма</div>
+        <div class=b-post__rating><span class=num>8.75</span> (17546)</div>
+        <div class=b-post__partcontent>
+          <div class=b-post__partcontent_item data-url="/films/2-next.html">
+            <span class=title>Орбита 2</span><span class=year>2025 год</span><span class=rating>6.70</span></div>
+          <div class="b-post__partcontent_item current"><span class=title>Орбита</span></div>
+        </div>
+        """,url)
+        precondition(movie.facts.first?.value == "Фантастика" && movie.summary == "Описание фильма")
+        precondition(movie.ratings.map { $0.score } == ["8.75","7.8"] && movie.ratings.first?.votes == "17 546")
+        precondition(movie.parts.count == 2 && movie.parts.last?.current == true)
+        precondition(movie.parts.first?.url == site+"/films/2-next.html" && movie.parts.first?.score == "6.70")
         print("Catalog tests passed")
     }
 }

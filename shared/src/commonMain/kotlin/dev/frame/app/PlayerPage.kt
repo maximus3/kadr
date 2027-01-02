@@ -12,7 +12,9 @@ data class Details(
     val title: String, val cover: String?, val summary: String, val meta: String,
     val id: String, val url: String, val favs: String, val voices: List<Voice>,
     val voice: String, val serial: Boolean, val episodes: List<Episode>,
-    val active: Episode?, val initial: List<Source>
+    val active: Episode?, val initial: List<Source>,
+    val ratings: List<FilmRating> = emptyList(), val facts: List<FilmFact> = emptyList(),
+    val parts: List<FilmPart> = emptyList()
 )
 class PageError(val reason: String, val login: Boolean = false) : Exception(reason)
 
@@ -65,11 +67,10 @@ fun parseDetails(html: String, url: String): Details {
         doc.selectFirst("meta[property=og:type]")?.attr("content") in listOf("video.tv_show","video.episode")
     val active = rows.firstOrNull { it.hasClass("active") }?.let(::episodeOf)
         ?: if (serial && !args.getOrNull(5).isNullOrEmpty()) Episode(args[4], args[5]) else null
-    val summary = doc.selectFirst(".b-post__description_text, [itemprop=description]")?.text()
-        ?: doc.selectFirst("meta[name=description]")?.attr("content").orEmpty()
-    val meta = listOfNotNull(doc.selectFirst(".b-post__origtitle")?.text(),
-        doc.selectFirst("[itemprop=datePublished]")?.text(),
-        doc.selectFirst("span.imdb span")?.text()?.let { "IMDb $it" }).joinToString("  ·  ")
+    val summary = doc.selectFirst(".b-post__description_text")?.text().orEmpty()
+        .ifBlank { doc.selectFirst("[itemprop=description]")?.text().orEmpty() }
+        .ifBlank { doc.selectFirst("meta[property=og:description], meta[name=description]")?.attr("content").orEmpty() }
+    val meta = doc.selectFirst(".b-post__origtitle")?.text().orEmpty()
     val init = if (found != null) streamField.find(html, found.range.last + 1)?.groupValues?.get(1) else null
     val inline = init?.let { parseSources(it.replace("\\/","/")) }.orEmpty()
     val options = doc.select("#player video source[src], #player video[src], .b-player video source[src], .b-player video[src]").mapNotNull {
@@ -78,7 +79,8 @@ fun parseDetails(html: String, url: String): Details {
     }
     return Details(heading(title), cover, summary, meta, id, url,
         doc.selectFirst("#ctrl_favs, input[name=favs]")?.attr("value").orEmpty(),
-        voices, activeVoice.id, serial, episodes, active, inline.ifEmpty { options })
+        voices, activeVoice.id, serial, episodes, active, inline.ifEmpty { options },
+        doc.filmRatings(), doc.filmFacts(), doc.filmParts(url,heading(title)))
 }
 
 private val quality = Regex("""\[([^\[\]]{1,40})\]""")

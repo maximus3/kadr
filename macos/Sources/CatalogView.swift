@@ -106,6 +106,23 @@ struct CatalogView:View {
 }
 
 struct DetailsView:View {
+    let url:URL
+    @State private var trail = [URL]()
+    var body:some View {
+        let current = trail.last ?? url
+        FilmPage(canGoBack:!trail.isEmpty,back:{ _ = trail.popLast() },open:{ target in
+            guard target.origin == url.origin, target != current else { return }
+            if target == url { trail.removeAll() }
+            else if let i = trail.firstIndex(of:target) { trail = Array(trail.prefix(i+1)) }
+            else { trail.append(target) }
+        },url:current).id(current)
+    }
+}
+
+private struct FilmPage:View {
+    let canGoBack:Bool
+    let back:()->Void
+    let open:(URL)->Void
     @EnvironmentObject var model:Model
     let url:URL
     @State private var film:Film?
@@ -124,6 +141,7 @@ struct DetailsView:View {
     var body:some View {
         VStack {
             HStack{
+                if canGoBack { Button(action:back) { Label("Назад",systemImage:"chevron.left") } }
                 Button("Закрыть"){model.film=nil}.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("На сайте"){model.film=nil;model.web=url}
@@ -135,7 +153,23 @@ struct DetailsView:View {
                         if let f=film {
                             Text(f.title).font(.title.bold())
                             if !f.meta.isEmpty { Text(f.meta).foregroundStyle(lime) }
-                            Text(f.summary).foregroundStyle(muted).lineLimit(5)
+                            if !f.ratings.isEmpty {
+                                HStack(spacing:10) {
+                                    ForEach(f.ratings,id:\.label) { rating in
+                                        VStack(alignment:.leading,spacing:4) {
+                                            Text(rating.label).font(.caption).foregroundStyle(muted)
+                                            HStack(spacing:5) {
+                                                Image(systemName:"star.fill").font(.caption).foregroundStyle(lime)
+                                                Text(rating.score).font(.headline.monospacedDigit())
+                                                if !rating.votes.isEmpty {
+                                                    Text("(" + rating.votes + ")").font(.caption).foregroundStyle(muted)
+                                                }
+                                            }
+                                        }.padding(.horizontal,12).padding(.vertical,8)
+                                            .background(panel,in:RoundedRectangle(cornerRadius:12))
+                                    }
+                                }
+                            }
                             Picker("Озвучка",selection:$voice){ForEach(f.voices){v in Text(v.name).tag(v.id)}}
                             if !list.isEmpty {
                                 HStack{
@@ -166,17 +200,19 @@ struct DetailsView:View {
                         if !errorText.isEmpty {Text(errorText).foregroundStyle(.orange)}
                     }.frame(maxWidth:.infinity,alignment:.leading)
                 }.padding(.top)
+                if let f = film { FilmInformation(film:f,open:open).padding(.top,18) }
             }
         }.padding(24)
         .task {
             do {
                 let f=try await model.site.film(url)
+                try Task.checkCancellation()
                 film=f
                 let saved=UserDefaults.standard.string(forKey:"voice-"+url.absoluteString)
                 voice=f.voices.first{$0.id==saved}?.id ?? f.selected
             } catch {errorText=error.localizedDescription;busy=false}
         }
-        .task(id:voice){
+        .task(id:film == nil ? nil : voice){
             guard let f=film,let v=voiceItem else{return}
             list=[];ep=nil;sources=[];errorText="";busy=true
             do {
@@ -238,6 +274,53 @@ struct DetailsView:View {
         model.film=nil
         if download { model.transfers.add([m]);model.page = .library }
         else {model.play(m)}
+    }
+}
+
+private struct FilmInformation: View {
+    let film: Film
+    let open: (URL) -> Void
+    var body: some View {
+        VStack(alignment:.leading,spacing:14) {
+            if !film.parts.isEmpty {
+                Text("Все части").font(.title2.bold())
+                VStack(spacing:1) {
+                    ForEach(film.parts,id:\.url) { part in
+                        Button {
+                            if !part.current, let url = secure(part.url) { open(url) }
+                        } label: {
+                            HStack(spacing:12) {
+                                Group {
+                                    if part.current { Image(systemName:"play.fill").accessibilityLabel("Текущая часть") }
+                                    else { Text(part.number) }
+                                }.frame(width:28).foregroundStyle(part.current ? lime : muted)
+                                Text(part.title).fontWeight(part.current ? .bold : .medium)
+                                    .multilineTextAlignment(.leading).foregroundStyle(part.current ? lime : .white)
+                                Spacer()
+                                Text(part.year).foregroundStyle(muted)
+                                Text(part.score).monospacedDigit().fontWeight(.bold).frame(width:46)
+                                Image(systemName:"chevron.right").foregroundStyle(muted).opacity(part.current ? 0 : 1)
+                            }.padding(.horizontal,14).padding(.vertical,11).contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(part.current)
+                            .background(part.current ? lime.opacity(0.1) : panel)
+                    }
+                }.clipShape(RoundedRectangle(cornerRadius:14))
+            }
+            if !film.summary.isEmpty {
+                Text("Описание").font(.title2.bold())
+                Text(film.summary).font(.body).foregroundStyle(.white.opacity(0.86))
+                    .lineSpacing(4).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+            }
+            if !film.facts.isEmpty {
+                Text(film.serial ? "О сериале" : "О фильме").font(.title2.bold())
+                ForEach(film.facts,id:\.label) { fact in
+                    HStack(alignment:.top,spacing:18) {
+                        Text(fact.label).frame(width:122,alignment:.leading).foregroundStyle(muted)
+                        Text(fact.value).fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
+                    }
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.bottom)
     }
 }
 

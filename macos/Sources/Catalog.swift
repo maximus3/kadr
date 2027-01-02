@@ -48,6 +48,7 @@ struct Source: Identifiable {
 
 struct Film {
     let url:URL, title:String, post:String, summary:String, favs:String, cover:URL?, meta:String
+    let ratings:[FilmRating], facts:[FilmFact], parts:[FilmPart]
     let voices:[Voice], selected:String, episodes:[Episode], current:Episode?, serial:Bool, sources:[Source]
     static func lineup(_ html:String) throws -> [Episode] {
         try PlayerPageKt.episodesOf(html:html).compactMap(Episode.init).sorted()
@@ -61,6 +62,9 @@ struct Film {
         favs = details.favs
         cover = secure(details.cover ?? "")
         meta = details.meta
+        ratings = details.ratings
+        facts = details.facts
+        parts = details.parts
         voices = details.voices.map(Voice.init)
         selected = details.voice
         episodes = details.episodes.compactMap(Episode.init).sorted()
