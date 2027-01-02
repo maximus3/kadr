@@ -289,7 +289,7 @@ private fun Variants(app: Frame, d: Details, login: () -> Unit, play: (Video) ->
                 val name = listOfNotNull(d.title, episodeName, source.quality, voice.name).joinToString(" · ")
                 val series = episode?.let { EpisodePlan(d.url, d.title, voice.id, voice.name, source.quality, it) }
                 val ref = SiteMedia(d.url, d.id, voice.id, episode, episode?.following(episodes), source.quality)
-                val video = Video(source.url, name, series = series, lineup = episodes, media = ref)
+                val video = Video(source.url, name, series = series, lineup = episodes, media = ref, streams = sources)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button({ play(video) }, Modifier.weight(1f).heightIn(min = 52.dp).remoteFocus(), contentPadding = PaddingValues(8.dp)) {
                         Icon(Icons.Rounded.PlayArrow, null)

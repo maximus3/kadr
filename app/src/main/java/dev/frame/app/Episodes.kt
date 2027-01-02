@@ -21,10 +21,11 @@ suspend fun Frame.resolveStream(video: Video): Video {
     val voice = page.voices.find { it.id == ref.voice } ?: throw SiteMessage("Озвучка недоступна.")
     val list = if (ref.episode == null) emptyList() else video.lineup.ifEmpty { episodeList(page, voice) }
     if (ref.episode != null && ref.episode !in list) throw SiteMessage("Серия больше не доступна в этой озвучке.")
-    val source = sources(page, voice, ref.episode).exactQuality(ref.quality)
-        ?: throw SiteMessage("Нет качества ${ref.quality}. Выберите другое в карточке.")
-    return video.copy(url = source.url, lineup = list,
-        media = ref.copy(post = page.id, next = ref.episode?.following(list)))
+    val options = sources(page, voice, ref.episode).distinctBy { it.quality }
+    val source = options.exactQuality(ref.quality) ?: options.firstOrNull()
+        ?: throw SiteMessage("Нет доступных источников для этой озвучки.")
+    return video.copy(lineup = list, streams = options,
+        media = ref.copy(post = page.id, next = ref.episode?.following(list))).atQuality(source, video.position)
 }
 
 suspend fun Frame.upNext(current: Video): UpNext? {

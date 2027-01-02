@@ -5,6 +5,10 @@ package dev.frame.app
 data class SiteMedia(val page: String, val post: String, val voice: String, val episode: Episode? = null,
                      val next: Episode? = null, val quality: String = "") {
     val identity get() = page.substringBefore('#').substringBefore('?').trimEnd('/')
+    // Resolution and signed stream URLs may change mid-session. The cut and
+    // episode identify the timeline, independently of the download identifier.
+    val playbackKey get() = listOf("catalog", identity, voice, episode?.season.orEmpty(),
+        episode?.number.orEmpty()).joinToString("|")
 }
 
 fun nearEnd(position: Long, duration: Long) =

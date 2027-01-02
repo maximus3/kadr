@@ -15,8 +15,11 @@ compile Sources/{Media,Catalog,Sync,Room,StreamTransfer,Rewind,SearchInput}.swif
 compile Sources/{Room,StreamTransfer,Rewind}.swift Tests/RoomTest.swift -o .build/roomtest
 .build/roomtest
 ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=480x270:rate=30 -f lavfi -i anullsrc=r=48000:cl=stereo -t 45 -vcodec libx264 -preset ultrafast -g 30 -acodec aac -movflags +faststart .build/sample.mp4
+ffmpeg -loglevel error -y -i .build/sample.mp4 -vf scale=320:180 -vcodec libx264 -preset ultrafast -g 30 -acodec copy -movflags +faststart .build/small.mp4
 compile Sources/{Host,Room,StreamTransfer,Rewind,Sync}.swift Tests/SyncTest.swift -o .build/synctest
 .build/synctest
+compile Sources/{Model,Media,Library,Site,Catalog,TransferStats,Host,Room,StreamTransfer,Rewind,Sync}.swift Tests/QualityTest.swift -o .build/qualitytest
+.build/qualitytest
 compile Sources/{TransferStats,Media}.swift Tests/StatsTest.swift -o .build/statstest
 .build/statstest
 compile Sources/{Updates,TransferStats,Media}.swift Tests/UpdateProgressTest.swift -o .build/updateprogresstest

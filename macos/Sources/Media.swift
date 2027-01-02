@@ -55,10 +55,12 @@ struct Movie: Codable, Identifiable {
     var group: String { page?.absoluteString ?? title.normalized }
     // Downloads are identified by quality, but a viewing position belongs
     // to the same cut of an episode across all its resolutions.
-    func samePlayback(as other: Movie) -> Bool {
-        guard let page else { return id == other.id }
-        return page == other.page && voice == other.voice && episode == other.episode
+    var playbackID: String {
+        guard let page else { return id }
+        return SiteMedia(page:page.absoluteString,post:post,voice:voice,episode:episode?.core,
+                         next:nil,quality:quality).playbackKey
     }
+    func samePlayback(as other: Movie) -> Bool { playbackID == other.playbackID }
     var subtitle: String { [episode?.label ?? "",dub,quality].filter{!$0.isEmpty}.joined(separator:"  ·  ") }
     var name: String { [title,subtitle].filter{!$0.isEmpty}.joined(separator:" · ") }
     var stored: Movie {
@@ -80,7 +82,13 @@ struct Record: Codable, Identifiable {
     var position: Double
     var length: Double
     var done: Bool { PlaybackKt.nearEnd(position:Int64(position*1000),duration:Int64(length*1000)) }
-    var id: String { movie.id }
+    var id: String { movie.playbackID }
+
+    static func latest(_ history: [Record]) -> [Record] {
+        // History is newest first. Even a rewind or a watched entry wins.
+        var seen = Set<String>()
+        return history.filter { seen.insert($0.id).inserted }
+    }
 }
 
 func stamp(_ seconds: Double) -> String {

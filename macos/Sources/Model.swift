@@ -26,7 +26,8 @@ enum Page:String,CaseIterable {
     @Published var guest:Follower?
     @Published var page = Page.home
     @Published var playing: Movie?
-    @Published var history = load([Record].self,"history") ?? [] { didSet { save(history,"history") } }
+    @Published private(set) var qualities = [Movie]()
+    @Published var history: [Record] { didSet { save(history,"history") } }
     @Published var error = ""
     @Published var loading = ""
     @Published var direct = false
@@ -42,15 +43,19 @@ enum Page:String,CaseIterable {
     private var ticks = 0
     private var converted:URL?
     private var alternatives = [Movie]()
+    private var sources = [Source]()
     private var ended = false
 
     init() {
+        let stored = load([Record].self,"history") ?? []
+        history = Record.latest(stored)
+        if history.count != stored.count { save(history,"history") }
         host.onEnd = { [weak self] in self?.finish() }
         host.onFailure = { [weak self] position in
             guard let self, let next = self.alternatives.first, let url = next.url else { return false }
             self.alternatives.removeFirst()
             self.playing = next
-            self.host.open(url,title:next.name,at:position)
+            self.host.open(url,title:next.name,at:position,play:self.host.playing)
             return true
         }
         timer = Timer.publish(every:1,on:.main,in:.common).autoconnect().sink { [weak self] _ in
@@ -88,13 +93,20 @@ enum Page:String,CaseIterable {
         close()
         roomSheet = false
         let target = transfers.files.first { $0.id == movie.id && FileManager.default.fileExists(atPath:$0.url?.path ?? "") } ?? movie
-        let saved = history.first{$0.movie.samePlayback(as:movie)}
+        let id = movie.playbackID
+        let saved = history.first{$0.id == id}
         let at = saved?.done == false ? saved!.position : 0
         task = Task {
             do {
                 loading = "Открываем видео…"
-                let options = try await site.playbackOptions(target,sources:sources)
+                let (item,available) = try await site.playbackInfo(target,sources:sources)
                 try Task.checkCancellation()
+                var options = item.playbackOptions(available)
+                // The old resolution may have disappeared entirely from the
+                // catalogue. Allow resume even if only higher qualities remain.
+                if options.isEmpty, let lowest = item.qualityMenu(sources:available,files:[]).last {
+                    options = lowest.playbackOptions(available)
+                }
                 guard let resolved = options.first, var url = resolved.url else { throw Failure("Источник недоступен. Выберите другое качество.") }
                 if url.isFileURL && !FileManager.default.fileExists(atPath:url.path) { throw Failure("Файл перемещён или удалён.") }
                 if ["mkv","webm","avi","flv","wmv","ts"].contains(url.pathExtension.lowercased()) {
@@ -107,6 +119,11 @@ enum Page:String,CaseIterable {
                 try Task.checkCancellation()
                 loading = ""
                 playing = resolved
+                self.sources = available
+                let copies = transfers.files.filter {
+                    $0.playbackID == id && FileManager.default.fileExists(atPath:$0.url?.path ?? "")
+                }
+                qualities = resolved.qualityMenu(sources:available,files:copies)
                 alternatives = Array(options.dropFirst().prefix(3))
                 ended = false
                 host.open(url,title:resolved.name,at:at)
@@ -116,10 +133,27 @@ enum Page:String,CaseIterable {
         }
     }
 
+    func changeQuality(_ quality: String) {
+        guard let current = playing, current.quality != quality, countdown == 0,
+              let selected = qualities.first(where:{ $0.quality == quality }), let url = selected.url
+        else { return }
+        checkpoint(send:false)
+        let backups = selected.playbackOptions(sources).dropFirst()
+        alternatives = Array((backups.filter { $0.quality == quality } + [current] +
+                              backups.filter { $0.quality != quality && $0.url != current.url }).prefix(3))
+        if let page = selected.page {
+            UserDefaults.standard.set(quality,forKey:"quality-"+page.absoluteString)
+        }
+        ended = false
+        playing = selected
+        host.changeSource(url,title:selected.name)
+    }
+
     func checkpoint(send:Bool = true) {
         guard let movie = playing, host.duration>0,host.time>0,!host.preparing,host.problem.isEmpty else { return }
         let record = Record(movie:movie.stored,position:host.time,length:host.duration)
-        history = [record] + history.filter{!$0.movie.samePlayback(as:movie)}
+        let id = record.id
+        history = [record] + history.filter{$0.id != id}
         if send { Task { await site.enqueue(record) } }
     }
     func following(_ item:Movie) -> Movie? {
@@ -153,6 +187,8 @@ enum Page:String,CaseIterable {
     func close() {
         task?.cancel()
         alternatives.removeAll()
+        sources.removeAll()
+        qualities.removeAll()
         guest?.stop()
         guest = nil
         if !ended { checkpoint() }

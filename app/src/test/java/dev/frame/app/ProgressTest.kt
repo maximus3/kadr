@@ -13,6 +13,27 @@ class ProgressTest {
     private fun partial(v: Video) = v.checkpoint(98_000, length, false)
     private fun watched(v: Video) = v.checkpoint(length - 30_000, length, false)
 
+    @Test fun changingQualityKeepsTimelineAndDownloadIdsSeparate() {
+        val links = listOf(Source("1080p","https://cdn.test/high.mp4"), Source("720p","https://cdn.test/low.mp4"))
+        val movie = Video(links.last().url, "Orbit · 720p · Дубляж", media = ref.copy(episode = null), streams = links)
+        val high = movie.atQuality(links.first(), 87_654)
+        assertEquals(87_654L, high.position)
+        assertEquals("Orbit · 1080p · Дубляж", high.title)
+        assertEquals(movie.historyId, high.historyId)
+        assertNotEquals(movie.id, high.id)
+        assertTrue(movie.samePlayback(high.copy(downloaded = true)))
+        assertFalse(movie.samePlayback(high.copy(media = ref.copy(voice = "9", episode = null))))
+        assertTrue(partial(high).streams.isEmpty())
+        val episode = Video(movie.url, plan.name, media = ref, series = plan, streams = links)
+        val switched = episode.atQuality(links.first(), 13_456)
+        assertEquals(ref.next, switched.media?.next)
+        assertEquals("1080p", switched.series?.quality)
+        assertEquals(episode.historyId, switched.historyId)
+        assertNotEquals(episode.historyId, movie.historyId)
+        assertTrue(switched.samePlayback(Video(plan.descriptor(), plan.name, downloaded = true)))
+        assertFalse(episode.samePlayback(switched.copy(media = ref.copy(episode = ref.next))))
+    }
+
     @Test fun creditsAndShortFilms() {
         assertTrue(watched(episode(8)).watched)
         assertEquals(0L, watched(episode(8)).position)

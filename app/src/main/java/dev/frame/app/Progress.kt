@@ -23,7 +23,15 @@ fun Video.siteMedia(): SiteMedia? {
 fun Video.checkpoint(at: Long, length: Long, ended: Boolean): Video {
     val done = ended || nearEnd(at, length)
     return copy(position = if (done) 0 else resumeAt(at, length), duration = length,
-        watched = done, media = siteMedia(), lineup = emptyList())
+        watched = done, media = siteMedia(), lineup = emptyList(), streams = emptyList())
+}
+
+fun Video.atQuality(source: Source, at: Long): Video {
+    val ref = requireNotNull(siteMedia())
+    val plan = series?.copy(quality = source.quality)
+    val name = plan?.name ?: title.replace(" · ${ref.quality} · ", " · ${source.quality} · ")
+    return copy(url = source.url, position = at, title = name, series = plan,
+        media = ref.copy(quality = source.quality), watched = false)
 }
 
 fun Video.titleInfo() = titleInfo(title, siteMedia(), series?.title)
@@ -82,16 +90,18 @@ fun continueWatching(history: List<Video>, ready: List<Video>): List<Video> {
     for (point in continueHeads(points)) {
         val local = byTitle[point.group].orEmpty()
         val head = history[point.index]
+        val matching = local.filter { it.samePlayback(head) }
+        val preferred = matching.firstOrNull { index.get(it).quality == index.get(head).quality }
+            ?: matching.firstOrNull()
         if (point.episode == null) {
-            val copy = local.find { it.samePlayback(head) }
-            if (copy != null) result.add(copy.withProgress(head))
+            if (preferred != null) result.add(preferred.withProgress(head))
             else if (!head.url.startsWith("kadr:")) result.add(head.reopen())
             continue
         }
         val ref = head.siteMedia()
         if (!head.watched) {
             val part = index.get(head).part
-            val file = local.find { it.samePlayback(head) } ?: local.find {
+            val file = preferred ?: local.find {
                 val other = index.get(it)
                 other.part == part && other.voice == index.get(head).voice && other.quality == index.get(head).quality
             }

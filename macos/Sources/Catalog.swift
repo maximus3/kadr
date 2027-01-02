@@ -47,6 +47,23 @@ struct Source: Identifiable {
 }
 
 extension Movie {
+    // Unlike automatic recovery, an explicit choice may raise the resolution.
+    // Prefer a downloaded copy when there are multiple links for one label.
+    func qualityMenu(sources: [Source], files: [Movie]) -> [Movie] {
+        guard page != nil else { return [] }
+        let copies = files.filter { $0.samePlayback(as:self) && $0.url?.isFileURL == true }
+        let streams = sources.map { source in
+            var movie = self
+            movie.url = source.url
+            movie.quality = source.quality
+            return movie
+        }
+        var seen = Set<String>()
+        return (copies + [self] + streams).filter {
+            $0.url != nil && !$0.quality.isEmpty && seen.insert($0.quality).inserted
+        }.sorted { $0.quality.localizedStandardCompare($1.quality) == .orderedDescending }
+    }
+
     func playbackOptions(_ sources: [Source]) -> [Movie] {
         guard page != nil, url?.isFileURL != true else { return [self] }
         var options: [Movie] = url == nil ? [] : [self]

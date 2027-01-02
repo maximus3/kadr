@@ -33,15 +33,16 @@ import java.util.concurrent.Executors
 
 data class Video(val url: String, val title: String, val position: Long = 0, val duration: Long = 0,
                  val series: EpisodePlan? = null, val lineup: List<Episode> = emptyList(),
-                 val watched: Boolean = false, val downloaded: Boolean = false, val media: SiteMedia? = null) {
+                 val watched: Boolean = false, val downloaded: Boolean = false, val media: SiteMedia? = null,
+                 val streams: List<Source> = emptyList()) {
     val id by lazy(LazyThreadSafetyMode.PUBLICATION) { UUID.nameUUIDFromBytes(url.toByteArray()).toString() }
     val local get() = url.startsWith("content://")
     val historyId by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        series?.descriptor() ?: if (!downloaded && media != null)
-            "movie:${media.identity}:${media.voice}:${media.quality}" else id
+        siteMedia()?.playbackKey ?: id
     }
     fun samePlayback(other: Video) = historyId == other.historyId ||
-        (url == other.url && title == other.title && (series == null || other.series == null))
+        (url.isNotEmpty() && url == other.url && title == other.title &&
+            (siteMedia() == null || other.siteMedia() == null))
 }
 
 val Download.video get() = Video(request.uri.toString(), request.data.decodeToString(), downloaded = true)

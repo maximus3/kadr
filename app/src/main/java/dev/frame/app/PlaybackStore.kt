@@ -52,9 +52,20 @@ class PlaybackStore(context: Context) {
                 putBoolean("migrated", true)
             }
         }
-        return records.all.values.filterIsInstance<String>().mapNotNull { raw ->
-            runCatching { JSONObject(raw).let { it.optLong("at") to it.video() } }.getOrNull()
-        }.sortedByDescending { it.first }.map { it.second }
+        val entries = records.all.mapNotNull { (key, raw) ->
+            if (raw !is String) return@mapNotNull null
+            runCatching { JSONObject(raw).let { Triple(key, it.optLong("at"), enrich(it.video())) } }.getOrNull()
+        }.sortedByDescending { it.second }
+        // Migrate old per-resolution keys atomically. Keep the most recent
+        // checkpoint even if it is earlier in the film (or already watched).
+        val latest = entries.distinctBy { it.third.historyId }
+        if (entries.any { it.first != it.third.historyId }) records.edit {
+            entries.forEach { remove(it.first) }
+            latest.forEach { (_, at, video) ->
+                putString(video.historyId, video.json().put("at", at).toString())
+            }
+        }
+        return latest.map { it.third }
     }
 
     fun save(video: Video, replaced: Video?) {

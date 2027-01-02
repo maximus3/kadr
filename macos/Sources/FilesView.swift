@@ -5,7 +5,7 @@ struct MovieRow:View {
     @EnvironmentObject var model:Model
     let movie:Movie
     var body:some View {
-        let record = model.history.first{$0.id==movie.id}
+        let record = model.history.first{$0.movie.samePlayback(as:movie)}
         HStack(spacing:14) {
             Button {model.play(movie)} label:{
                 HStack(spacing:14) {

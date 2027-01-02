@@ -78,12 +78,20 @@ import Combine
         link = ""
     }
 
-    func open(_ url: URL, title: String, at: Double = 0) {
+    func open(_ url: URL, title: String, at: Double = 0, play: Bool = true) {
         unload()
         self.title = title
         self.url = url
         playback = PlaybackSource(url)
-        command(at,play:true)
+        command(at,play:play)
+    }
+
+    func changeSource(_ url: URL, title: String) {
+        // A pending seek already has a destination even if AVPlayer still
+        // reports the previous frame. Otherwise sample the live clock.
+        let at = playing && !preparing && player.currentItem?.status == .readyToPlay
+            ? player.position : time
+        open(url,title:title,at:at,play:playing || !problem.isEmpty)
     }
 
     private func install(_ item: AVPlayerItem) {
@@ -151,7 +159,7 @@ import Combine
         revision += 1
         time = max(0, duration > 0 ? min(target,duration) : target)
         playing = play
-        preparing = play
+        preparing = play || player.currentItem == nil
         problem = ""
         broadcast(position:time, rate:0)
         let destination = time
@@ -161,7 +169,13 @@ import Combine
                 let prime = native > 0 || viewers > 0
                 try await playback.prepare(player,at:destination,speed:play && prime ? speed : 0, install:install)
                 try Task.checkCancellation()
-                guard play else { return }
+                guard play else {
+                    if preparing {
+                        preparing = false
+                        broadcast(position:destination,rate:0)
+                    }
+                    return
+                }
                 if native == 0 && viewers == 0 {
                     preparing = false
                     player.automaticallyWaitsToMinimizeStalling = false
@@ -187,7 +201,7 @@ import Combine
     }
 
     private func fail(_ message: String, at position: Double) {
-        if playing && onFailure?(position) == true { return }
+        if onFailure?(position) == true { return }
         player.pause()
         problem = message
         playing = false

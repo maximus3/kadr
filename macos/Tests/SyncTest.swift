@@ -51,8 +51,19 @@ import Foundation
         host.seek(12.345)
         try await Task.sleep(for:.milliseconds(450))
         precondition(abs(guest.player.position - 12.345) < 0.03)
+        let room = host.link
+        let small = URL(fileURLWithPath:".build/small.mp4")
+        host.changeSource(small,title:"180p")
+        try await wait { !host.preparing && guest.title == "180p" && !guest.preparing }
+        precondition(host.link == room && !host.playing && host.player.rate == 0 && guest.player.rate == 0)
+        precondition(abs(host.player.position - 12.345) < 0.03 && abs(guest.player.position - 12.345) < 0.03)
         host.toggle()
         try await measure("Resume", for:guest)
+        let position = host.player.position
+        host.changeSource(URL(fileURLWithPath:".build/sample.mp4"),title:"270p")
+        try await wait { guest.title == "270p" && !host.preparing && host.player.rate > 0 }
+        precondition(host.link == room && host.player.position >= position - 0.03 && host.player.position < position + 1)
+        try await measure("Quality switch", for:guest)
         host.seek(2.4)
         try await measure("Seek", for:guest)
         // Simulate a stall and then a guest leaving and rejoining mid-film.
@@ -106,6 +117,10 @@ import Foundation
         try await wait { !host.buffering && host.player.rate > 0 }
         precondition(host.player.currentItem === item)
         host.toggle()
+        let paused = host.time
+        host.changeSource(small,title:"180p")
+        try await wait { !host.preparing }
+        precondition(abs(host.player.position - paused) < 0.03 && host.speed == 1.5)
         try await Task.sleep(for:.seconds(1))
         precondition(host.player.rate == 0 && !host.playing)
         host.unload()

@@ -105,19 +105,20 @@ struct ProgressUpdate: Codable, Equatable {
         let json = try await choices(f,v,ep)
         return Source.parse((json["url"] as? String)?.filled ?? json["streams"] as? String ?? "")
     }
-    func playbackOptions(_ movie:Movie, sources available:[Source] = []) async throws -> [Movie] {
-        guard movie.url == nil, let page = movie.page else { return movie.playbackOptions(available) }
+    func playbackInfo(_ movie:Movie, sources available:[Source] = []) async throws -> (Movie,[Source]) {
+        guard movie.url == nil, let page = movie.page else { return (movie,available) }
         let film = try await film(page)
         guard let voice = film.voices.first(where:{$0.id==movie.voice}) else { throw Failure("Озвучка недоступна.") }
         let list = try await lineup(film,voice)
         let all = try await sources(film,voice,movie.episode)
         var copy = movie
         copy.next = movie.episode?.following(list)
-        return copy.playbackOptions(all)
+        return (copy,all)
     }
     func resolve(_ movie:Movie) async throws -> Movie {
         // A download must still match the quality explicitly queued.
-        guard let exact = try await playbackOptions(movie).first, exact.quality == movie.quality
+        let (target, sources) = try await playbackInfo(movie)
+        guard let exact = target.playbackOptions(sources).first, exact.quality == movie.quality
         else { throw Failure("Качество \(movie.quality) недоступно.") }
         return exact
     }
@@ -132,7 +133,14 @@ struct ProgressUpdate: Codable, Equatable {
                             episode:movie.episode?.core,next:movie.next?.core,quality:movie.quality)
         guard let fields = PlaybackKt.playbackFields(ref:ref,position:Int64((record.done ? record.length : record.position)*1000),
                                                       duration:Int64(record.length*1000)) else { return }
-        pending[owner+"|"+movie.id] = ProgressUpdate(owner:owner,fields:fields)
+        // Replace queued updates written under the pre-0.9.5 quality-specific keys too.
+        var updates = pending.filter { _, update in
+            update.owner != owner || ["post_id","translator_id","season","episode"].contains {
+                update.fields[$0] != fields[$0]
+            }
+        }
+        updates[owner+"|"+record.id] = ProgressUpdate(owner:owner,fields:fields)
+        pending = updates
         await flush()
     }
     func flush() async {

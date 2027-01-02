@@ -59,17 +59,19 @@ internal fun Watch(video: Video, saved: Download?, play: (Video) -> Unit, host: 
 }
 
 @Composable
-private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host: RoomHost?, room: () -> Unit, exit: () -> Unit) {
+private fun Playback(initial: Video, saved: Download?, play: (Video) -> Unit, host: RoomHost?, room: () -> Unit, exit: () -> Unit) {
     val tv = LocalTv.current
     val activity = LocalContext.current as Activity
     val app = activity.application as Frame
     var error by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(true) }
+    var choosingQuality by remember { mutableStateOf(false) }
     var ended by remember { mutableStateOf(false) }
     var resumed by remember { mutableStateOf(false) }
     var started by remember { mutableStateOf(false) }
-    val rewind = remember(video) { if (saved == null && !video.local) app.newRewind() else null }
-    val player = remember(video) {
+    var video by remember { mutableStateOf(initial) }
+    val rewind = remember { if (saved == null && !initial.local) app.newRewind() else null }
+    val player = remember {
         playbackBuilder(activity).setSeekBackIncrementMs(10000).setSeekForwardIncrementMs(10000).build().apply {
             setAudioAttributes(AudioAttributes.DEFAULT, true)
             setHandleAudioBecomingNoisy(true)
@@ -93,6 +95,24 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
         if (!started || player.duration < 1) return
         if (player.currentPosition < 1000 && !ended && player.duration > 5000) return
         app.record(video.checkpoint(player.currentPosition, player.duration, ended), flush)
+    }
+    fun changeQuality(source: Source) {
+        if (saved != null || source.url == video.url || host?.video?.preparing == true) return
+        val at = if (started) player.currentPosition.coerceAtLeast(0) else video.position
+        val next = video.atQuality(source, at)
+        save()
+        try {
+            val media = app.source(next, null, rewind?.cache)
+            started = false
+            ended = false
+            error = false
+            video = next
+            // Reuse ExoPlayer so playWhenReady, speed and fullscreen survive the switch.
+            player.setMediaSource(media, at)
+            player.prepare()
+        } catch (_: IllegalStateException) {
+            error = true
+        }
     }
     LaunchedEffect(player) { while (true) { delay(5000); save() } }
     LifecycleResumeEffect(player) {
@@ -120,7 +140,7 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
             rewind?.close()
         }
     }
-    if (host != null) BindRoom(host,player,app,video,saved,resumed)
+    if (host != null) key(video.url) { BindRoom(host,player,app,video,saved,resumed) }
     BackHandler(onBack = exit)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { context ->
@@ -159,22 +179,48 @@ private fun Playback(video: Video, saved: Download?, play: (Video) -> Unit, host
                 }
             }
         }, modifier = Modifier.fillMaxSize())
-        if (visible || error) Row(Modifier.fillMaxWidth().background(Color.Black.copy(.52f)).safeDrawingPadding(),
+        if (visible || error || choosingQuality) Row(Modifier.fillMaxWidth().background(Color.Black.copy(.52f)).safeDrawingPadding(),
             verticalAlignment = Alignment.CenterVertically) {
             IconButton(exit, Modifier.focusProperties { canFocus = !tv }.remoteFocus()) { Icon(Icons.Rounded.Close, "Закрыть плеер") }
             Text(video.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (saved == null && !ended && !error) {
+                QualityMenu(video, choosingQuality, { choosingQuality = it }, ::changeQuality)
+            }
             TextButton(room,Modifier.remoteFocus()) { Text(if (host == null) "Вместе" else "Моя комната") }
         }
         if (ended && started && !error && app.autoplay && (video.series != null || saved != null || video.local)) {
             NextPrompt(app, video, resumed, play)
         }
         if (error) AlertDialog(onDismissRequest = exit, title = { Text("Видео не открылось") },
-            text = { Text(when {
-                saved != null -> "Скачанные данные неполные или формат не поддерживается. Попробуйте загрузить видео заново."
-                video.local -> "Проверьте доступ к файлу и его формат."
-                else -> "Проверьте сеть. Возможно, срок ссылки истёк или сайт разрешает просмотр только на своей странице."
-            }) }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }, Modifier.remoteFocus()) { Text("Повторить") } },
+            text = {
+                Column {
+                    Text(when {
+                        saved != null -> "Скачанные данные неполные или формат не поддерживается. Попробуйте загрузить видео заново."
+                        video.local -> "Проверьте доступ к файлу и его формат."
+                        else -> "Проверьте сеть. Возможно, срок ссылки истёк или сайт разрешает просмотр только на своей странице."
+                    })
+                    if (saved == null) QualityMenu(video, choosingQuality, { choosingQuality = it }, ::changeQuality)
+                }
+            }, confirmButton = { Button({ if (player.mediaItemCount == 0) exit() else { error = false; player.prepare(); player.play() } }, Modifier.remoteFocus()) { Text("Повторить") } },
             dismissButton = { TextButton(exit, Modifier.remoteFocus()) { Text("Закрыть") } })
+    }
+}
+
+@Composable
+private fun QualityMenu(video: Video, open: Boolean, setOpen: (Boolean) -> Unit, choose: (Source) -> Unit) {
+    if (video.streams.size < 2) return
+    Box {
+        TextButton({ setOpen(true) }, Modifier.remoteFocus()) {
+            Text(video.media?.quality ?: "Качество")
+            Icon(Icons.Rounded.ArrowDropDown, "Качество видео")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
+            for (source in video.streams) {
+                DropdownMenuItem(text = { Text(source.quality) }, modifier = Modifier.remoteFocus(),
+                    trailingIcon = { if (source.url == video.url) Icon(Icons.Rounded.Check, "Выбрано") },
+                    onClick = { setOpen(false); choose(source) })
+            }
+        }
     }
 }
 

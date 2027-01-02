@@ -185,6 +185,19 @@ struct Cinema: View {
                     Text(guest?.title ?? host.title).font(.headline).lineLimit(1)
                     Spacer()
                     if guest==nil {
+                        if model.qualities.count > 1, let quality = model.playing?.quality {
+                            Menu {
+                                Picker("Качество",selection:Binding(get:{ quality },set:model.changeQuality)) {
+                                    ForEach(model.qualities,id:\.quality) { option in
+                                        Text(option.quality + (option.url?.isFileURL == true ? " · На Mac" : ""))
+                                            .tag(option.quality)
+                                    }
+                                }.pickerStyle(.inline)
+                            } label: {
+                                Label(quality,systemImage:"rectangle.on.rectangle")
+                            }.menuStyle(.borderlessButton).fixedSize().help("Качество видео")
+                                .disabled(model.countdown > 0)
+                        }
                         Button { model.roomSheet = true } label:{
                             Label(host.active ? "В комнате · \(host.viewers)" : "Смотреть вместе",systemImage:"person.2.fill").foregroundStyle(lime)
                         }

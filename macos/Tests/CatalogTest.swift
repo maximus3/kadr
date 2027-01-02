@@ -18,6 +18,17 @@ import Foundation
         other.voice = "7"
         other.episode?.number = 5
         precondition(!video.samePlayback(as:other))
+        var copy1080 = candidates[0]
+        copy1080.url = URL(fileURLWithPath:"/example/1080.mp4")
+        let menu = candidates[2].qualityMenu(sources:sources,files:[copy1080,other])
+        precondition(menu.map(\.quality) == ["2160p","1080p","720p","480p"])
+        precondition(menu[1].url == copy1080.url && menu[2].url == candidates[2].url)
+        precondition(menu[1].id != menu[2].id && menu[1].playbackID == menu[2].playbackID)
+        let recent = Record(movie:menu[2],position:42,length:900)
+        let older = Record(movie:copy1080,position:172,length:900)
+        let separate = Record(movie:other,position:55,length:900)
+        precondition(Record.latest([recent,older,separate]).map(\.position) == [42,55])
+        precondition(Record.latest([Record(movie:copy1080,position:899,length:900),recent]).first?.done == true)
         print("Playback source order and resume identity passed")
         precondition(SearchInput("  " + link + "\n", site:site) == .room(link))
         for input in ["http://192.168.1.7:54321/", "192.168.1.7:54321/#abc", "Ссылка " + link,
