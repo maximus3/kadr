@@ -2,7 +2,7 @@ import Foundation
 import KadrCore
 
 @main struct UpdateTest {
-    static func main() async throws {
+    @MainActor static func main() async throws {
         let args = CommandLine.arguments
         let data: Data
         if args.count == 3 {
@@ -19,7 +19,12 @@ import KadrCore
         if args.count == 3 {
             zip = try Data(contentsOf:URL(fileURLWithPath:args[2]))
         } else {
-            zip = try await UpdateFiles.fetch(release.zipUrl,hash:release.zipHash)
+            var meter = TransferStats()
+            zip = try await UpdateFiles.fetch(release.zipUrl,hash:release.zipHash) { bytes,total in
+                meter.record(bytes,expected:total,now:ProcessInfo.processInfo.systemUptime)
+            }
+            precondition(meter.received == zip.count && meter.fraction == 1 && meter.remaining == 0)
+            print(meter.summary(active:false))
         }
         let fm = FileManager.default
         let temp = fm.temporaryDirectory.appending(path:UUID().uuidString)

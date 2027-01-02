@@ -20,7 +20,9 @@ enum UpdateFiles {
         return release
     }
 
-    static func fetch(_ address: String, hash: String? = nil) async throws -> Data {
+    typealias Progress = @MainActor @Sendable (Int64, Int64) -> Void
+
+    static func fetch(_ address: String, hash: String? = nil, progress: Progress? = nil) async throws -> Data {
         guard let url = URL(string:address), url.scheme == "https", url.host == "github.com" else {
             throw Invalid.download
         }
@@ -30,17 +32,35 @@ enum UpdateFiles {
         config.timeoutIntervalForResource = hash == nil ? 15 : 90
         let session = URLSession(configuration:config)
         defer { session.finishTasksAndInvalidate() }
-        let (file,response) = try await session.download(from:url)
+        let (file,response) = try await download(url, session:session, progress:progress)
         defer { try? FileManager.default.removeItem(at:file) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url?.scheme == "https",
               let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
               size > 0, size <= (hash == nil ? 2048 : 128*1024*1024) else { throw Invalid.download }
+        await progress?(Int64(size),Int64(size))
         let data = try Data(contentsOf:file)
         if let hash, SHA256.hash(data:data).map({String(format:"%02x",$0)}).joined() != hash {
             throw Invalid.signature
         }
         return data
+    }
+
+    static func download(_ url: URL, session: URLSession, progress: Progress?) async throws -> (URL, URLResponse) {
+        // Each update has its own ephemeral session with a single task. Sample
+        // even during stalls so the speed and remaining time don't go stale.
+        let monitor = progress.map { report in
+            Task { @MainActor in
+                while !Task.isCancelled {
+                    if let task = await session.allTasks.first, !Task.isCancelled, task.state == .running {
+                        report(task.countOfBytesReceived,task.countOfBytesExpectedToReceive)
+                    }
+                    try await Task.sleep(for:.milliseconds(200))
+                }
+            }
+        }
+        defer { monitor?.cancel() }
+        return try await session.download(from:url)
     }
 
     static func unpack(_ data: Data, in folder: URL, version: String, build: Int32) throws -> URL {
@@ -75,6 +95,7 @@ enum UpdateFiles {
     @Published var presented = false
     @Published private(set) var busy = false
     @Published private(set) var message = ""
+    @Published private(set) var progress: TransferStats?
     @Published private(set) var available: KadrRelease?
     private var checked = false
     private var checking = false
@@ -118,13 +139,21 @@ enum UpdateFiles {
     func install() {
         guard let release = available, !busy else { return }
         busy = true
-        message = "Скачиваем и проверяем обновление…"
+        message = "Скачиваем Кадр " + release.version + "…"
+        progress = TransferStats()
+        let replace = canReplace
         Task {
-            defer { busy = false }
+            defer { progress = nil; busy = false }
             let fm = FileManager.default
             do {
-                if canReplace {
-                    let data = try await UpdateFiles.fetch(release.zipUrl,hash:release.zipHash)
+                let data = try await UpdateFiles.fetch(replace ? release.zipUrl : release.pkgUrl,
+                                                       hash:replace ? release.zipHash : release.pkgHash) { [weak self] bytes,total in
+                    self?.progress?.record(bytes,expected:total,now:ProcessInfo.processInfo.systemUptime)
+                    if bytes == total && total > 0 { self?.message = "Проверяем обновление…" }
+                }
+                progress = nil
+                if replace {
+                    message = "Распаковываем и проверяем приложение…"
                     let folder = app.deletingLastPathComponent().appending(path:".kadr-" + UUID().uuidString)
                     try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
                     var cleanup = true
@@ -133,6 +162,7 @@ enum UpdateFiles {
                     let next = try await Task.detached {
                         try UpdateFiles.unpack(data,in:folder,version:version,build:build)
                     }.value
+                    message = "Перезапускаем Кадр…"
                     try UpdateFiles.swap(app,next)
                     cleanup = false
                     do {
@@ -147,7 +177,7 @@ enum UpdateFiles {
                     try? fm.removeItem(at:folder)
                     NSApp.terminate(nil)
                 } else {
-                    let data = try await UpdateFiles.fetch(release.pkgUrl,hash:release.pkgHash)
+                    message = "Открываем установщик…"
                     let folder = fm.temporaryDirectory.appending(path:UUID().uuidString)
                     try fm.createDirectory(at:folder,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
                     let pkg = folder.appending(path:"Kadr-" + release.version + ".pkg")
@@ -163,13 +193,46 @@ enum UpdateFiles {
     }
 }
 
+struct UpdateProgress: View {
+    let stats: TransferStats
+    var body: some View {
+        VStack(alignment:.leading,spacing:9) {
+            HStack {
+                if let total = stats.total, let fraction = stats.fraction {
+                    Text("\(TransferStats.size(stats.received)) из \(TransferStats.size(total))")
+                    Spacer()
+                    Text("\(Int(fraction * 100)) %").fontWeight(.semibold)
+                } else {
+                    Text("Скачано " + TransferStats.size(stats.received))
+                }
+            }
+            ProgressView(value:stats.fraction).progressViewStyle(.linear)
+                .accessibilityLabel("Загрузка обновления")
+            HStack {
+                if let remaining = stats.remaining, remaining > 0 {
+                    Text("Осталось " + TransferStats.size(remaining))
+                    if let eta = stats.eta { Text("≈ " + eta) }
+                }
+                Spacer()
+                if let speed = stats.speed, stats.remaining != 0 {
+                    Text(TransferStats.size(Int64(speed.rounded())) + "/с")
+                }
+            }.font(.callout).foregroundStyle(.secondary)
+        }.monospacedDigit()
+    }
+}
+
 struct UpdatePanel: View {
     @ObservedObject var updates: Updates
     var body: some View {
         VStack(alignment:.leading,spacing:18) {
             Text("Обновление Кадра").font(.title2.bold())
             Text(updates.message).fixedSize(horizontal:false,vertical:true)
-            if updates.busy { ProgressView().controlSize(.small) }
+            if let progress = updates.progress {
+                UpdateProgress(stats:progress)
+            } else if updates.busy {
+                ProgressView().progressViewStyle(.linear)
+            }
             HStack {
                 Button(updates.available == nil ? "Закрыть" : "Позже") { updates.presented = false }
                     .keyboardShortcut(.cancelAction)

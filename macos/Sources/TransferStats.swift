@@ -23,6 +23,12 @@ struct TransferStats {
     }
 
     var fraction: Double? { total.map { Double(received) / Double($0) } }
+    var remaining: Int64? { total.map { $0 - received } }
+    var eta: String? {
+        guard let remaining, remaining > 0, let speed, speed > 0 else { return nil }
+        let seconds = ceil(Double(remaining) / speed)
+        return seconds < 86400 ? stamp(seconds) : nil
+    }
 
     static func size(_ bytes: Int64) -> String {
         let units = ["Б","КБ","МБ","ГБ","ТБ"]
@@ -43,10 +49,7 @@ struct TransferStats {
         }
         if active, let speed {
             labels.append("\(Self.size(Int64(speed.rounded())))/с")
-            if let total, speed > 0, received < total {
-                let left = ceil(Double(total - received) / speed)
-                if left < 86400 { labels.append("Осталось ≈ " + stamp(left)) }
-            }
+            if let eta { labels.append("Осталось ≈ " + eta) }
         }
         return labels.joined(separator:"   ·   ")
     }

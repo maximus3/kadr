@@ -1,18 +1,30 @@
 import SwiftUI
-import AVKit
+import AVFoundation
 import SystemConfiguration
 
 struct Surface:NSViewRepresentable {
     let player:AVPlayer
-    func makeNSView(context:Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.controlsStyle = .none
-        view.allowsPictureInPicturePlayback = false
-        view.player = player
+    // AVPlayerView can draw a second spinner even with its controls hidden.
+    // Render only the movie here. Cinema owns the loading UI and controls.
+    func makeNSView(context:Context) -> NSView {
+        let view = NSView()
+        view.layer = AVPlayerLayer(player:player)
+        view.wantsLayer = true
         return view
     }
-    func updateNSView(_ view:AVPlayerView,context:Context) {
-        if view.player !== player { view.player = player }
+    func updateNSView(_ view:NSView,context:Context) {
+        if let layer = view.layer as? AVPlayerLayer, layer.player !== player { layer.player = player }
+    }
+}
+
+private struct PlaybackLoading: View {
+    let message: String
+    var body: some View {
+        VStack(spacing:14) {
+            ProgressView()
+            Text(message)
+        }.padding(20).background(.black.opacity(0.65),in:RoundedRectangle(cornerRadius:16))
+            .allowsHitTesting(false)
     }
 }
 
@@ -64,10 +76,15 @@ struct Cinema: View {
             Surface(player:player).allowsHitTesting(false)
             Color.clear.contentShape(Rectangle()).onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
                 .onTapGesture { if guest==nil { host.toggle() }; show() }
-            if host.buffering { Text("Буферизация…").padding().background(.black.opacity(0.7),in:Capsule()) }
-            if host.preparing { VStack(spacing:18){ProgressView(); Text(host.active ? "Готовим совместный старт…" : "Загрузка…")} }
-            if !host.problem.isEmpty { Text(host.problem).padding().background(.black.opacity(0.7)) }
-            if let guest { GuestStatus(guest:guest,hidden:idle.hidden) }
+            if let guest {
+                GuestStatus(guest:guest,hidden:idle.hidden)
+            } else if !host.problem.isEmpty {
+                Text(host.problem).padding().background(.black.opacity(0.7))
+            } else if host.preparing {
+                PlaybackLoading(message:host.active ? "Готовим совместный старт…" : "Загрузка…")
+            } else if host.buffering {
+                PlaybackLoading(message:"Буферизация…")
+            }
             if let next = model.next,model.countdown>0 {
                 VStack(spacing:18) {
                     Text("Далее через \(model.countdown) с").foregroundStyle(lime)
@@ -144,7 +161,9 @@ struct GuestStatus:View {
     @ObservedObject var guest:Follower
     let hidden:Bool
     var body:some View {
-        if guest.drift == nil {
+        if guest.preparing {
+            PlaybackLoading(message:guest.message)
+        } else if guest.drift == nil {
             Text(guest.message).font(.title3).padding().background(.black.opacity(0.7),in:Capsule())
         } else if !hidden {
             VStack {

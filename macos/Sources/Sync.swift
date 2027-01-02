@@ -185,6 +185,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     let player = AVPlayer()
     @Published var title = "Совместный просмотр"
     @Published var message = "Сверяем часы…"
+    @Published private(set) var preparing = false
     @Published var drift: Int?
     @Published var ping = 0
     @Published var trim = 0.0
@@ -283,7 +284,9 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             running = false
             drift = nil
             message = "Готовим видео…"
+            preparing = true
             preparation = Task {
+                defer { if !Task.isCancelled { preparing = false } }
                 do {
                     guard let playback else { return }
                     try await playback.prepare(player,at:target,speed:s.preparing || s.rate>0 ? s.speed : 0) {
@@ -351,6 +354,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
 
     private func clear() {
         preparation?.cancel()
+        preparing = false
         player.pause()
         player.replaceCurrentItem(with:nil)
         playback = nil

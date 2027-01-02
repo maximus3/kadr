@@ -72,7 +72,7 @@ struct Root:View {
                     }.id(model.page)
                 }
                 if !model.loading.isEmpty {
-                    Color.black.opacity(0.8)
+                    ink
                     VStack(spacing:18){ProgressView();Text(model.loading);Button("Отмена"){model.close()}}
                 }
             }

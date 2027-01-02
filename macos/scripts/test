@@ -19,6 +19,8 @@ compile Sources/{Host,Room,StreamTransfer,Rewind,Sync}.swift Tests/SyncTest.swif
 .build/synctest
 compile Sources/{TransferStats,Media}.swift Tests/StatsTest.swift -o .build/statstest
 .build/statstest
+compile Sources/{Updates,TransferStats,Media}.swift Tests/UpdateProgressTest.swift -o .build/updateprogresstest
+.build/updateprogresstest
 compile Sources/{Room,StreamTransfer,Rewind}.swift Tests/WebTest.swift -o .build/webtest
 .build/webtest
 ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -f lavfi -i anullsrc=r=48000:cl=stereo -t 160 -vcodec libx264 -preset ultrafast -g 48 -acodec aac -movflags +faststart .build/rewind.mp4
