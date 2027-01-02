@@ -54,6 +54,77 @@ struct Tracks: View {
     }
 }
 
+// Keep loaded ranges on a separate line so seeking backwards never hides
+// a gap underneath the played portion. A disk cache alone doesn't guarantee
+// that a time range is playable, so only show ranges reported by AVPlayer.
+struct PlaybackBar: View {
+    let position: Double
+    let duration: Double
+    let ranges: [Range<Double>]
+    let local: Bool
+    @Binding var drag: Double?
+    let seek: ((Double) -> Void)?
+    @State private var hover: Double?
+    private let loaded = Color(red:0.38,green:0.83,blue:1)
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(1,geometry.size.width - 14)
+            let total = max(0.001,duration)
+            let fraction = min(1,max(0,(drag ?? position)/total))
+            let spans = local ? [0.0..<total] : ranges
+            ZStack(alignment:.leading) {
+                Capsule().fill(.white.opacity(0.28)).frame(height:4)
+                Capsule().fill(lime).frame(width:width*fraction,height:4)
+                ForEach(spans.indices,id:\.self) { i in
+                    let start = min(total,max(0,spans[i].lowerBound))
+                    let end = min(total,spans[i].upperBound)
+                    if end > start {
+                        Rectangle().fill(loaded)
+                            .frame(width:max(1,width*(end-start)/total),height:3)
+                            .offset(x:width*start/total,y:6)
+                    }
+                }
+                Circle().fill(lime).frame(width:14,height:14).offset(x:width*fraction-7)
+                if let point = drag ?? hover {
+                    let buffered = spans.contains { $0.contains(point) }
+                    let x = width*point/total
+                    Rectangle().fill(.white).frame(width:1,height:18).offset(x:x)
+                    HStack(spacing:7) {
+                        Text(stamp(point)).monospacedDigit()
+                        Circle().fill(buffered || local ? loaded : Color.gray).frame(width:7,height:7)
+                        Text(local ? "На Mac" : buffered ? "В буфере" : "Вне буфера")
+                    }.font(.system(size:13,weight:.medium)).foregroundStyle(.white)
+                        .padding(.horizontal,12).padding(.vertical,7)
+                        .background(.black.opacity(0.9),in:Capsule())
+                        .frame(width:184).offset(x:min(max(x-92,0),max(0,width-184)),y:-32)
+                }
+            }
+            .frame(width:width,height:geometry.size.height,alignment:.leading).padding(.horizontal,7)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let p) = phase { hover = min(1,max(0,(p.x-7)/width))*total }
+                else { hover = nil }
+            }
+            .gesture(DragGesture(minimumDistance:0)
+                .onChanged { value in
+                    guard seek != nil else { return }
+                    drag = min(1,max(0,(value.location.x-7)/width))*total
+                }
+                .onEnded { _ in
+                    if let target = drag { drag = nil; seek?(target) }
+                })
+        }
+        .frame(height:24)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel("Позиция просмотра")
+        .accessibilityValue("\(stamp(position)) из \(stamp(duration))")
+        .accessibilityAdjustableAction { direction in
+            seek?(min(duration,max(0,position + (direction == .increment ? 10 : -10))))
+        }
+    }
+}
+
 struct Cinema: View {
     @EnvironmentObject var model:Model
     @ObservedObject var host:Host
@@ -70,6 +141,16 @@ struct Cinema: View {
         model.countdown == 0 && host.problem.isEmpty
     }
     func show() { idle.reveal(autoHide:autoHide) }
+    private var progress: some View {
+        let seek: ((Double) -> Void)? = guest == nil ? { host.seek($0) } : nil
+        return TimelineView(.periodic(from:.now,by:0.25)) { _ in
+            if let item = player.currentItem, player.length > 0 {
+                let position = guest == nil ? host.time : player.position
+                PlaybackBar(position:position,duration:player.length,ranges:item.bufferedRanges,
+                            local:item.localFile,drag:$drag,seek:seek)
+            }
+        }
+    }
     var body:some View {
         ZStack {
             Color.black
@@ -79,7 +160,10 @@ struct Cinema: View {
             if let guest {
                 GuestStatus(guest:guest,hidden:idle.hidden)
             } else if !host.problem.isEmpty {
-                Text(host.problem).padding().background(.black.opacity(0.7))
+                VStack(spacing:12) {
+                    Text(host.problem)
+                    Primary("Повторить","arrow.clockwise") { host.toggle() }
+                }.padding().background(.black.opacity(0.7))
             } else if host.preparing {
                 PlaybackLoading(message:host.active ? "Готовим совместный старт…" : "Загрузка…")
             } else if host.buffering {
@@ -108,11 +192,7 @@ struct Cinema: View {
                 }.padding(24).background(LinearGradient(colors:[.black.opacity(0.9),.clear],startPoint:.top,endPoint:.bottom))
                 Spacer()
                 VStack(spacing:14) {
-                    if guest == nil {
-                        Slider(value:Binding(get:{drag ?? min(host.time,host.duration)},set:{drag=$0}),in:0...max(1,host.duration),onEditingChanged:{ editing in
-                            if !editing, let target = drag { drag = nil;host.seek(target) }
-                        })
-                    }
+                    if !idle.hidden { progress }
                     HStack(spacing:18) {
                         if let guest {
                             Button { trim.toggle() } label:{ Label("Задержка",systemImage:"slider.horizontal.3") }

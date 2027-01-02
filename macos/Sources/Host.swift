@@ -16,7 +16,7 @@ import Combine
     @Published var active = false
     @Published private(set) var online = false
     private var room: RoomServer?
-    private var resumedBuffer = false
+    private var recovery = StallRecovery()
     private var native = 0
     private var acknowledged = -1
     private var revision = 0
@@ -27,6 +27,7 @@ import Combine
     private var timeline = Playback()
     private var end: AnyCancellable?
     var onEnd: (() -> Void)?
+    var onFailure: ((Double) -> Bool)?
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = false
@@ -116,6 +117,10 @@ import Combine
     }
 
     func toggle() {
+        if !problem.isEmpty, let url {
+            open(url,title:title,at:time)
+            return
+        }
         if playing && !preparing && player.currentItem?.status == .readyToPlay {
             preparation?.cancel()
             player.pause()
@@ -140,6 +145,7 @@ import Combine
     private func command(_ target: Double, play: Bool) {
         guard url != nil else { return }
         buffering = false
+        recovery = StallRecovery()
         preparation?.cancel()
         player.pause()
         revision += 1
@@ -152,12 +158,13 @@ import Combine
         preparation = Task {
             do {
                 guard let playback else { return }
-                let prime = native > 0 || viewers > 0 || player.currentItem == nil || abs(player.position-destination) >= 0.001
+                let prime = native > 0 || viewers > 0
                 try await playback.prepare(player,at:destination,speed:play && prime ? speed : 0, install:install)
                 try Task.checkCancellation()
                 guard play else { return }
                 if native == 0 && viewers == 0 {
                     preparing = false
+                    player.automaticallyWaitsToMinimizeStalling = false
                     player.playImmediately(atRate:Float(speed))
                     broadcast(position:destination,rate:speed)
                     return
@@ -174,12 +181,20 @@ import Combine
                 try await player.startTogether(at:destination, rate:speed, clock:start)
             } catch {
                 if Task.isCancelled { return }
-                problem = error.localizedDescription
-                playing = false
-                preparing = false
-                broadcast(position:destination,rate:0)
+                fail(error.localizedDescription,at:destination)
             }
         }
+    }
+
+    private func fail(_ message: String, at position: Double) {
+        if playing && onFailure?(position) == true { return }
+        player.pause()
+        problem = message
+        playing = false
+        buffering = false
+        preparing = false
+        time = position
+        broadcast(position:position,rate:0)
     }
 
     private func tick() {
@@ -187,25 +202,24 @@ import Combine
         if player.length != duration { duration = player.length }
         guard !preparing, playing, clockTime() >= timeline.sampled else { return }
         let sampled = clockTime()
-        time = player.position
-        if player.currentItem?.status == .failed {
-            problem = "Видео недоступно. Попробуйте другой источник."
-            playing = false
-            broadcast(position:time,rate:0)
-        } else if player.timeControlStatus == .playing && player.rate > 0 {
+        if player.currentItem?.status == .readyToPlay { time = player.position }
+        if duration > 0 && duration - time <= 0.1 { return }
+        switch player.recover(&recovery,at:sampled,speed:speed) {
+        case .playing:
             if buffering { buffering = false }
             broadcast(position:time,rate:speed,anchor:sampled)
-        } else if !buffering && (duration == 0 || duration - time > 0.1) {
+        case .failed:
+            if let direct = playback?.directItem() {
+                install(direct)
+                command(time,play:true)
+            } else {
+                fail("Не удалось продолжить видео. Проверьте соединение или выберите другое качество.",at:time)
+            }
+        default:
+            guard !buffering else { return }
             // Notify guests immediately, even for stalls shorter than a second.
             buffering = true
-            resumedBuffer = false
             broadcast(position:time,rate:0)
-        } else if buffering && !resumedBuffer && sampled - timeline.sampled >= 0.25 {
-            // Resume the current item in place. A seek here discards buffered data
-            // and would tell every guest to seek and preroll again as well.
-            resumedBuffer = true
-            player.automaticallyWaitsToMinimizeStalling = true
-            player.rate = Float(speed)
         }
     }
 }

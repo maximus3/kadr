@@ -46,6 +46,29 @@ struct Source: Identifiable {
     }
 }
 
+extension Movie {
+    func playbackOptions(_ sources: [Source]) -> [Movie] {
+        guard page != nil, url?.isFileURL != true else { return [self] }
+        var options: [Movie] = url == nil ? [] : [self]
+        func height(_ label: String) -> Int {
+            Int(label.drop(while:{ !$0.isNumber }).prefix(while:{ $0.isNumber })) ?? 0
+        }
+        let preferred = height(quality)
+        let same = sources.filter { $0.quality == quality }
+        let lower = sources.filter {
+            $0.quality != quality && (preferred == 0 || height($0.quality) <= preferred)
+        }.sorted { height($0.quality) > height($1.quality) }
+        for source in same + lower {
+            guard !options.contains(where:{ $0.url == source.url }) else { continue }
+            var option = self
+            option.quality = source.quality
+            option.url = source.url
+            options.append(option)
+        }
+        return options
+    }
+}
+
 struct Film {
     let url:URL, title:String, post:String, summary:String, favs:String, cover:URL?, meta:String
     let ratings:[FilmRating], facts:[FilmFact], parts:[FilmPart]

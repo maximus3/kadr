@@ -100,18 +100,84 @@ enum RewindSettings {
             try Task.checkCancellation()
             // Some CDNs require AVFoundation's native transport. Retry once
             // without the cache, preserving the original room URL and position.
-            guard let server else { throw error }
-            self.server = nil
-            server.stop()
-            install(item(original))
+            guard let direct = directItem() else { throw error }
+            install(direct)
             try await player.prepare(position,speed:speed)
         }
+    }
+
+    func directItem() -> AVPlayerItem? {
+        guard let server else { return nil }
+        self.server = nil
+        server.stop()
+        return item(original)
     }
 
     deinit { address.cancel(); server?.stop() }
 }
 
+// Keep the room paused until the media clock advances again. AVPlayer may
+// report a positive rate while waiting for enough data after a seek.
+struct StallRecovery {
+    enum Action { case playing, waiting, refill, resume, failed }
+    private var lastPosition = -1.0
+    private var lastMotion = 0.0
+    private var since: Double?
+    private var nextAttempt = 0.0
+
+    mutating func update(now: Double, position: Double, running: Bool, playable: @autoclosure () -> Bool) -> Action {
+        let moved = position != lastPosition
+        if moved { lastMotion = now; lastPosition = position }
+        if running && (moved || (since == nil && now - lastMotion < 0.65)) {
+            since = nil
+            return .playing
+        }
+        guard let since else {
+            self.since = now
+            nextAttempt = now + 0.25
+            return .waiting
+        }
+        if now - since >= 10 { return .failed }
+        guard now >= nextAttempt else { return .waiting }
+        nextAttempt = now + 0.8
+        return playable() ? .resume : .refill
+    }
+}
+
+extension AVPlayerItem {
+    var bufferedRanges: [Range<Double>] {
+        loadedTimeRanges.compactMap {
+            let range = $0.timeRangeValue
+            let a = range.start.seconds, b = range.end.seconds
+            guard a.isFinite, b.isFinite, b > max(0,a) else { return nil }
+            return max(0,a)..<b
+        }
+    }
+    var localFile: Bool { (asset as? AVURLAsset)?.url.isFileURL == true }
+}
+
 extension AVPlayer {
+    @MainActor func recover(_ state: inout StallRecovery, at now: Double, speed: Double) -> StallRecovery.Action {
+        let current = position
+        let running = timeControlStatus == .playing && rate > 0
+        guard let item = currentItem, item.status != .failed else { return .failed }
+        let action = state.update(now:now,position:current,running:running,
+            playable:item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull || item.localFile ||
+                item.bufferedRanges.contains { $0.contains(current) && $0.upperBound - current >= 0.35 })
+        switch action {
+        case .refill:
+            if !automaticallyWaitsToMinimizeStalling || rate == 0 {
+                automaticallyWaitsToMinimizeStalling = true
+                rate = Float(speed)
+            }
+        case .resume:
+            automaticallyWaitsToMinimizeStalling = false
+            playImmediately(atRate:Float(speed))
+        default: break
+        }
+        return action
+    }
+
     var position: Double {
         let value = currentTime().seconds
         return value.isFinite ? max(0, value) : 0
@@ -127,7 +193,7 @@ extension AVPlayer {
         cancelPendingPrerolls()
         guard let item = currentItem else { throw Failure("Нет видео.") }
         item.cancelPendingSeeks()
-        for _ in 0..<600 {
+        for _ in 0..<200 {
             if item.status == .failed || status == .failed { break }
             if item.status == .readyToPlay && status == .readyToPlay { break }
             try await Task.sleep(for:.milliseconds(50))
@@ -138,13 +204,24 @@ extension AVPlayer {
         }
         // Re-seeking to the frame we just paused on flushes the decoder.
         if abs(position - seconds) >= 0.001 {
+            let deadline = Task { @MainActor in
+                try await Task.sleep(for:.seconds(8))
+                if !Task.isCancelled && currentItem === item { item.cancelPendingSeeks() }
+            }
+            defer { deadline.cancel() }
             let ok = await seek(to: mediaTime(seconds), toleranceBefore:.zero, toleranceAfter:.zero)
             try Task.checkCancellation()
             guard ok, currentItem === item else { throw Failure("Нет доступа к этой позиции.") }
         }
         if speed > 0 && rate == 0 && status == .readyToPlay {
+            let deadline = Task { @MainActor in
+                try await Task.sleep(for:.seconds(3))
+                if !Task.isCancelled && currentItem === item { cancelPendingPrerolls() }
+            }
+            defer { deadline.cancel() }
             _ = await preroll(atRate:Float(speed))
             try Task.checkCancellation()
+            guard currentItem === item, item.status != .failed else { throw Failure("Не удалось подготовить видео.") }
         }
     }
 
@@ -197,6 +274,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
     private var source = ""
     private var playback: PlaybackSource?
     private var running = false
+    private var recovery = StallRecovery()
     private var checkAfter = 0.0
     private var driftFilter = RoomDrift(online:false)
     private var correctionLead = 0.0
@@ -312,6 +390,7 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
         }
         if !running {
             running = true
+            recovery = StallRecovery()
             driftFilter.reset()
             correctionLead = 0
             lastTrim = trim
@@ -324,14 +403,24 @@ final class NoRedirect: NSObject, URLSessionTaskDelegate {
             return
         }
         guard now >= checkAfter else { return }
-        if player.currentItem?.isPlaybackBufferEmpty == true {
+        switch player.recover(&recovery,at:now,speed:s.rate) {
+        case .playing: break
+        case .failed:
+            player.pause()
+            running = false
+            ready = -1
+            drift = nil
+            if let direct = playback?.directItem() {
+                player.replaceCurrentItem(with:direct)
+                revision = -1
+            } else {
+                message = "Не удалось продолжить видео. Переподключитесь к комнате."
+            }
+            return
+        default:
             driftFilter.reset()
             message = "Буферизация…"
             drift = nil
-            if !player.automaticallyWaitsToMinimizeStalling {
-                player.automaticallyWaitsToMinimizeStalling = true
-                player.rate = Float(s.rate)
-            }
             return
         }
         let error = target - player.position

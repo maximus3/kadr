@@ -53,6 +53,12 @@ struct Movie: Codable, Identifiable {
         return [page.absoluteString,voice,quality,episode?.label ?? ""].joined(separator:"|")
     }
     var group: String { page?.absoluteString ?? title.normalized }
+    // Downloads are identified by quality, but a viewing position belongs
+    // to the same cut of an episode across all its resolutions.
+    func samePlayback(as other: Movie) -> Bool {
+        guard let page else { return id == other.id }
+        return page == other.page && voice == other.voice && episode == other.episode
+    }
     var subtitle: String { [episode?.label ?? "",dub,quality].filter{!$0.isEmpty}.joined(separator:"  ·  ") }
     var name: String { [title,subtitle].filter{!$0.isEmpty}.joined(separator:" · ") }
     var stored: Movie {

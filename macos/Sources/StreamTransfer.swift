@@ -20,6 +20,7 @@ final class StreamTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     private var cursor: Int64 = 0
     private var replayEnd: Int64?
     private var networkEnd: Int64?
+    private var retried = false
 
     init(connection: NWConnection, streams: RoomStreams, path: String, headers: String, head: Bool, rewind: RewindCache? = nil) {
         self.rewind = rewind
@@ -140,6 +141,10 @@ final class StreamTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
                 rewind.register(info,for:path)
                 resource = info
                 cursor = bytes.lowerBound
+                if !head {
+                    replayEnd = bytes.upperBound
+                    networkEnd = bytes.upperBound
+                }
             } else if replayEnd != nil { completionHandler(.cancel); return }
         }
         let status = http.statusCode == 206 ? "206 Partial Content" : "200 OK"
@@ -174,6 +179,16 @@ final class StreamTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendabl
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard self.session != nil else { return }
+        // Keep AVPlayer's response open across a dropped connection. replay()
+        // resumes at the first missing byte and validates the new response.
+        if let end = networkEnd, cursor < end, !retried,
+           error == nil || (error as? URLError)?.code == .networkConnectionLost ||
+                           (error as? URLError)?.code == .timedOut {
+            retried = true
+            networkEnd = nil
+            replay()
+            return
+        }
         guard error == nil else { fail(); return }
         if playlist {
             guard let text = String(data:pending,encoding:.utf8),

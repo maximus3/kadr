@@ -31,6 +31,18 @@ private final class FilmOrigin: URLProtocol {
         if header != nil { headers["Content-Range"] = "bytes \(span.lowerBound)-\(span.upperBound-1)/\(bytes.count)" }
         let response = HTTPURLResponse(url:url,statusCode:header == nil ? 200 : 206,httpVersion:nil,headerFields:headers)!
         client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+        if name == "interrupted.mp4" && span.lowerBound == 20 {
+            // End the response early. An immediate URLProtocol error can
+            // discard pending didLoad callbacks before URLSession sees them.
+            client?.urlProtocol(self,didLoad:Data(body.prefix(100)))
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if name == "interrupted.mp4" && span.lowerBound == 500 &&
+            Self.requests.filter({ $0 == "interrupted.mp4 bytes=500-699" }).count == 1 {
+            client?.urlProtocol(self,didFailWithError:URLError(.networkConnectionLost))
+            return
+        }
         client?.urlProtocol(self,didLoad:body)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -78,6 +90,17 @@ private final class FilmOrigin: URLProtocol {
         let second = try await get(segment)
         precondition(first == second && FilmOrigin.requests.filter { $0.hasPrefix("part.ts") }.count == 1)
         print("MP4 gaps, eviction, repeated HLS segment and suffix ranges passed")
+
+        let interrupted = RoomServer(html:Data(),upstream:config,rewind:RewindCache()!)
+        defer { interrupted.stop() }
+        let broken = await interrupted.localURL(for:URL(string:"https://cdn.example.org/interrupted.mp4")!)
+        let recovered = try await get(broken,"bytes=20-499")
+        precondition(recovered == full.subdata(in:20..<500))
+        precondition(FilmOrigin.requests.suffix(2) == ["interrupted.mp4 bytes=20-499","interrupted.mp4 bytes=120-499"])
+        let retried = try await get(broken,"bytes=500-699")
+        precondition(retried == full.subdata(in:500..<700))
+        precondition(FilmOrigin.requests.suffix(2) == Array(repeating:"interrupted.mp4 bytes=500-699",count:2))
+        print("Interrupted range continued at the first missing byte")
 
         let count = FilmOrigin.requests.count
         FilmOrigin.disconnect()

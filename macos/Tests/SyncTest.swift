@@ -4,6 +4,15 @@ import Foundation
 @main struct Test {
     @MainActor static func main() async throws {
         setbuf(stdout, nil)
+        var stall = StallRecovery()
+        precondition(stall.update(now:0,position:30,running:false,playable:false) == .waiting)
+        precondition(stall.update(now:0.3,position:30,running:false,playable:false) == .refill)
+        precondition(stall.update(now:1.2,position:30,running:false,playable:true) == .resume)
+        precondition(stall.update(now:1.3,position:30,running:true,playable:true) == .waiting)
+        precondition(stall.update(now:2.2,position:30,running:true,playable:true) == .resume)
+        precondition(stall.update(now:2.3,position:30.1,running:true,playable:true) == .playing)
+        precondition(stall.update(now:3,position:30.1,running:true,playable:false) == .waiting)
+        precondition(stall.update(now:13,position:30.1,running:true,playable:false) == .failed)
         var clock = ClockFilter()
         for i in 0..<18 {
             clock.record(2, 12.002, 12.003, i % 2 == 0 ? 2.005 : 2.1)
@@ -78,5 +87,28 @@ import Foundation
         rejoined.stop()
         host.unload()
         print("Two-player test passed")
+        let movie = URL(fileURLWithPath:".build/sample.mp4")
+        var attempts = 0
+        host.onFailure = { position in
+            precondition(position == 23.5 && attempts == 0)
+            attempts += 1
+            host.open(movie,title:"720p",at:position)
+            return true
+        }
+        host.open(URL(fileURLWithPath:".build/missing-1080.mp4"),title:"1080p",at:23.5)
+        try await wait { host.time > 23.6 && host.player.rate > 0 }
+        precondition(attempts == 1 && host.title == "720p" && host.time < 25)
+        host.seek(13.5)
+        try await wait { !host.preparing && host.player.position > 13.6 && host.player.position < 15 }
+        let item = host.player.currentItem
+        host.player.pause()
+        try await wait { host.buffering }
+        try await wait { !host.buffering && host.player.rate > 0 }
+        precondition(host.player.currentItem === item)
+        host.toggle()
+        try await Task.sleep(for:.seconds(1))
+        precondition(host.player.rate == 0 && !host.playing)
+        host.unload()
+        print("Solo fallback, saved position, seek recovery and manual pause passed")
     }
 }

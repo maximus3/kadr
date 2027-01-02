@@ -105,17 +105,21 @@ struct ProgressUpdate: Codable, Equatable {
         let json = try await choices(f,v,ep)
         return Source.parse((json["url"] as? String)?.filled ?? json["streams"] as? String ?? "")
     }
-    func resolve(_ movie:Movie) async throws -> Movie {
-        guard movie.url == nil, let page = movie.page else { return movie }
+    func playbackOptions(_ movie:Movie, sources available:[Source] = []) async throws -> [Movie] {
+        guard movie.url == nil, let page = movie.page else { return movie.playbackOptions(available) }
         let film = try await film(page)
         guard let voice = film.voices.first(where:{$0.id==movie.voice}) else { throw Failure("Озвучка недоступна.") }
         let list = try await lineup(film,voice)
         let all = try await sources(film,voice,movie.episode)
-        guard let source = all.first(where:{$0.quality==movie.quality}) else { throw Failure("Качество \(movie.quality) недоступно.") }
         var copy = movie
-        copy.url = source.url
         copy.next = movie.episode?.following(list)
-        return copy
+        return copy.playbackOptions(all)
+    }
+    func resolve(_ movie:Movie) async throws -> Movie {
+        // A download must still match the quality explicitly queued.
+        guard let exact = try await playbackOptions(movie).first, exact.quality == movie.quality
+        else { throw Failure("Качество \(movie.quality) недоступно.") }
+        return exact
     }
 
     func enqueue(_ record:Record) async {

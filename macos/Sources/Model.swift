@@ -41,10 +41,18 @@ enum Page:String,CaseIterable {
     private var timer:AnyCancellable?
     private var ticks = 0
     private var converted:URL?
+    private var alternatives = [Movie]()
     private var ended = false
 
     init() {
         host.onEnd = { [weak self] in self?.finish() }
+        host.onFailure = { [weak self] position in
+            guard let self, let next = self.alternatives.first, let url = next.url else { return false }
+            self.alternatives.removeFirst()
+            self.playing = next
+            self.host.open(url,title:next.name,at:position)
+            return true
+        }
         timer = Timer.publish(every:1,on:.main,in:.common).autoconnect().sink { [weak self] _ in
             guard let self else { return }
             self.ticks += 1
@@ -76,18 +84,18 @@ enum Page:String,CaseIterable {
         follower.connect(invite)
     }
 
-    func play(_ movie:Movie) {
+    func play(_ movie:Movie, sources:[Source] = []) {
         close()
         roomSheet = false
         let target = transfers.files.first { $0.id == movie.id && FileManager.default.fileExists(atPath:$0.url?.path ?? "") } ?? movie
-        let saved = history.first{$0.id==movie.id}
+        let saved = history.first{$0.movie.samePlayback(as:movie)}
         let at = saved?.done == false ? saved!.position : 0
         task = Task {
             do {
                 loading = "Открываем видео…"
-                let resolved = try await site.resolve(target)
+                let options = try await site.playbackOptions(target,sources:sources)
                 try Task.checkCancellation()
-                guard var url = resolved.url else { throw Failure("Источник недоступен.") }
+                guard let resolved = options.first, var url = resolved.url else { throw Failure("Источник недоступен. Выберите другое качество.") }
                 if url.isFileURL && !FileManager.default.fileExists(atPath:url.path) { throw Failure("Файл перемещён или удалён.") }
                 if ["mkv","webm","avi","flv","wmv","ts"].contains(url.pathExtension.lowercased()) {
                     loading = "Готовим MP4 с помощью FFmpeg…"
@@ -99,6 +107,7 @@ enum Page:String,CaseIterable {
                 try Task.checkCancellation()
                 loading = ""
                 playing = resolved
+                alternatives = Array(options.dropFirst().prefix(3))
                 ended = false
                 host.open(url,title:resolved.name,at:at)
             } catch {
@@ -110,7 +119,7 @@ enum Page:String,CaseIterable {
     func checkpoint(send:Bool = true) {
         guard let movie = playing, host.duration>0,host.time>0,!host.preparing,host.problem.isEmpty else { return }
         let record = Record(movie:movie.stored,position:host.time,length:host.duration)
-        history = [record] + history.filter{$0.id != record.id}
+        history = [record] + history.filter{!$0.movie.samePlayback(as:movie)}
         if send { Task { await site.enqueue(record) } }
     }
     func following(_ item:Movie) -> Movie? {
@@ -143,6 +152,7 @@ enum Page:String,CaseIterable {
     }
     func close() {
         task?.cancel()
+        alternatives.removeAll()
         guest?.stop()
         guest = nil
         if !ended { checkpoint() }

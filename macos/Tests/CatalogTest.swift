@@ -5,6 +5,20 @@ import Foundation
         let url = URL(string:"https://example.org/series/55-orbit.html")!
         let link = "http://192.168.1.7:54321/#" + UUID().uuidString
         let site = url.origin
+        let video = Movie(title:"Фильм",page:url,voice:"7",quality:"1080p",episode:Episode(season:1,number:4))
+        let sources = Source.parse("[2160p]https://cdn.example/4k.mp4,[1080p]https://cdn.example/movie.mp4 or https://cdn.example/list.m3u8,[720p]https://cdn.example/720.mp4,[480p]https://cdn.example/480.mp4")
+        let candidates = video.playbackOptions(sources)
+        precondition(candidates.map(\.quality) == ["1080p","1080p","720p","480p"])
+        precondition(candidates[1].playbackOptions(sources).map(\.url) == [candidates[1].url,candidates[0].url,candidates[2].url,candidates[3].url])
+        precondition(video.playbackOptions(sources.filter { $0.quality != "1080p" }).first?.quality == "720p")
+        precondition(video.samePlayback(as:candidates[2]))
+        var other = candidates[2]
+        other.voice = "8"
+        precondition(!video.samePlayback(as:other))
+        other.voice = "7"
+        other.episode?.number = 5
+        precondition(!video.samePlayback(as:other))
+        print("Playback source order and resume identity passed")
         precondition(SearchInput("  " + link + "\n", site:site) == .room(link))
         for input in ["http://192.168.1.7:54321/", "192.168.1.7:54321/#abc", "Ссылка " + link,
                       "https://other.example/movie.html", "file:///Users/movie.mp4", "example.org/page"] {

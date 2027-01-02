@@ -273,7 +273,7 @@ private struct FilmPage:View {
         UserDefaults.standard.set(m.quality,forKey:"quality-"+url.absoluteString)
         model.film=nil
         if download { model.transfers.add([m]);model.page = .library }
-        else {model.play(m)}
+        else {model.play(m,sources:sources)}
     }
 }
 
